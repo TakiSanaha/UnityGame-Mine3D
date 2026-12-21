@@ -11,6 +11,7 @@ namespace Mine3D.Game
     ///
     /// 操作:
     /// - 左クリック: セルを開く（開封済みの数字セルなら、周囲をまとめて開く）
+    /// - 左ドラッグ: 盤面のまわりを回るように視点を回転、マウスホイール: ズーム
     /// - 右クリック: 旗の付け外し
     /// - 中クリック: 周囲をまとめて開く
     /// - R キー: 同じ設定でやり直し
@@ -42,6 +43,12 @@ namespace Mine3D.Game
         [SerializeField, Tooltip("矢印キーでカメラを回す速さ（度/秒）")]
         private float cameraRotateSpeed = 90f;
 
+        [SerializeField, Tooltip("ドラッグで視点を回すときの感度（度/ピクセル）")]
+        private float dragSensitivity = 0.3f;
+
+        [SerializeField, Tooltip("これ以上マウスが動いたらクリックではなくドラッグとみなす（ピクセル）")]
+        private float dragThreshold = 6f;
+
         // HUD の高さ（基準解像度 720p での px）
         private const float HudHeight = 64f;
         private const float ReferenceScreenHeight = 720f;
@@ -50,7 +57,7 @@ namespace Mine3D.Game
 
         private static readonly string[] DimensionLabels = { "2D (plane)", "3D (layers)" };
         private static readonly string[] ShapeLabels = { "Square", "Triangle", "Hexagon" };
-        private static readonly string[] SolidShapeLabels = { "Cube", "Hex prism" };
+        private static readonly string[] SolidShapeLabels = { "Cube (staggered)", "Hex prism" };
         private static readonly TileShape[] SolidShapes = { TileShape.Square, TileShape.Hexagon };
         private static readonly Key[] LayerKeys =
         {
@@ -71,6 +78,19 @@ namespace Mine3D.Game
         // カメラの向き（度）。傾きは Config の値から始まり、矢印キーで一時的に変えられる
         private float _viewTilt;
         private float _viewYaw;
+        private float _zoom = 1f;
+
+        // 左ボタンのドラッグ（視点の回転）とクリックの区別
+        private bool _leftPressed;
+        private bool _dragging;
+        private Vector2 _pressPosition;
+        private Vector2 _lastMousePosition;
+
+        private const float MinZoom = 0.3f;
+        private const float MaxZoom = 3f;
+
+        // 視点の傾きの上限。2D は真横手前まで、3D は裏側まで回り込める
+        private float MaxTilt => _view != null && _view.Is3D ? 180f : 85f;
 
         // IMGUI のボタンで決まった操作。OnGUI の途中で画面構成を変えると IMGUI のレイアウトが崩れるため、次の Update で実行する
         private System.Action _pendingAction;
@@ -84,6 +104,7 @@ namespace Mine3D.Game
         private bool _previewHighlight;
         private float _previewThickness;
         private float _previewLayerGap;
+        private float _previewTilt;
 
         private GUIStyle _hudLabelStyle;
         private GUIStyle _hudStatusStyle;
@@ -99,6 +120,7 @@ namespace Mine3D.Game
                 var cameraObject = new GameObject("Main Camera") { tag = "MainCamera" };
                 _camera = cameraObject.AddComponent<Camera>();
             }
+            _view.SetCamera(_camera);
         }
 
         private void Start()
@@ -113,13 +135,31 @@ namespace Mine3D.Game
         public void NewGame()
         {
             _size = _settings.Resolve();
-            var tiling = Tiling.Create(_settings.ActiveShape, _size.Columns, _size.Rows);
-            IBoardTopology topology = _settings.Is3D
-                ? new LayeredTopology(tiling, _size.Layers, _settings.solidNeighborMode)
-                : (IBoardTopology)tiling.CreateTopology(_settings.neighborMode);
+
+            Tiling[] layerTilings;
+            IBoardTopology topology;
+            if (_settings.Is3D)
+            {
+                // 立方体は互い違い（レンガ積み）に並べ、層ごとにずらす列を入れ替える
+                var shape = _settings.solidShape == TileShape.Square ? TileShape.StaggeredSquare : _settings.solidShape;
+                layerTilings = new Tiling[_size.Layers];
+                for (int layer = 0; layer < _size.Layers; layer++)
+                {
+                    layerTilings[layer] = Tiling.Create(shape, _size.Columns, _size.Rows, layer % 2);
+                }
+                topology = new LayeredTopology(layerTilings, _settings.solidNeighborMode);
+            }
+            else
+            {
+                var tiling = Tiling.Create(_settings.shape, _size.Columns, _size.Rows);
+                layerTilings = new[] { tiling };
+                topology = tiling.CreateTopology(_settings.neighborMode);
+            }
+
             _board = new MinesweeperBoard(topology, _size.Mines, seed != 0 ? seed : (int?)null);
             ApplyAppearance(_settings);
-            _view.Build(_board, tiling, _size.Layers, _settings.Is3D);
+            _view.Build(_board, layerTilings, _settings.Is3D);
+            _viewTilt = Mathf.Clamp(_viewTilt, 0f, MaxTilt);
 
             _timerStarted = false;
             _startTime = 0f;
@@ -159,6 +199,7 @@ namespace Mine3D.Game
         {
             _viewTilt = _settings.viewTilt;
             _viewYaw = 0f;
+            _zoom = 1f;
         }
 
         private void Update()
@@ -205,7 +246,44 @@ namespace Mine3D.Game
             if (mouse == null) return;
 
             Vector2 mousePosition = mouse.position.ReadValue();
-            if (IsOverHud(mousePosition))
+            bool overHud = IsOverHud(mousePosition);
+
+            // 左ボタン: 動かさずに離したらクリック、動かしたら視点の回転
+            if (mouse.leftButton.wasPressedThisFrame && !overHud)
+            {
+                _leftPressed = true;
+                _dragging = false;
+                _pressPosition = mousePosition;
+                _lastMousePosition = mousePosition;
+            }
+            bool leftClick = false;
+            if (_leftPressed)
+            {
+                if (!_dragging && (mousePosition - _pressPosition).magnitude > dragThreshold) _dragging = true;
+                if (_dragging)
+                {
+                    var delta = mousePosition - _lastMousePosition;
+                    RotateView(-delta.x * dragSensitivity, delta.y * dragSensitivity);
+                }
+                _lastMousePosition = mousePosition;
+
+                if (mouse.leftButton.wasReleasedThisFrame || !mouse.leftButton.isPressed)
+                {
+                    leftClick = !_dragging;
+                    _leftPressed = false;
+                    _dragging = false;
+                }
+            }
+
+            // ホイール: ズーム
+            float scroll = mouse.scroll.ReadValue().y;
+            if (!overHud && Mathf.Abs(scroll) > 0.01f)
+            {
+                _zoom = Mathf.Clamp(_zoom * (scroll > 0f ? 0.9f : 1.1f), MinZoom, MaxZoom);
+                FitCamera();
+            }
+
+            if (overHud || _dragging)
             {
                 _view.SetHover(-1);
                 return;
@@ -216,7 +294,7 @@ namespace Mine3D.Game
             _view.SetHover(index);
             if (index < 0) return;
 
-            if (mouse.leftButton.wasPressedThisFrame)
+            if (leftClick)
             {
                 // 開封済みの数字セルを左クリックしたら、まとめて開く（よくある便利操作）
                 var changed = _board.GetState(index) == CellState.Revealed
@@ -306,10 +384,23 @@ namespace Mine3D.Game
             {
                 yaw = 0f;
                 tilt = _settings.viewTilt;
+                _zoom = 1f;
+                FitCamera();
             }
 
+            SetViewAngles(yaw, tilt);
+        }
+
+        // 視点を相対的に回す（ドラッグ用）
+        private void RotateView(float deltaYaw, float deltaTilt)
+        {
+            SetViewAngles(_viewYaw + deltaYaw, _viewTilt + deltaTilt);
+        }
+
+        private void SetViewAngles(float yaw, float tilt)
+        {
             yaw = Mathf.Repeat(yaw + 180f, 360f) - 180f;
-            tilt = Mathf.Clamp(tilt, 0f, GameSettings.MaxViewTilt);
+            tilt = Mathf.Clamp(tilt, 0f, MaxTilt);
             if (!Mathf.Approximately(yaw, _viewYaw) || !Mathf.Approximately(tilt, _viewTilt))
             {
                 _viewYaw = yaw;
@@ -348,12 +439,31 @@ namespace Mine3D.Game
             var rotation = Quaternion.AngleAxis(_viewYaw, Vector3.forward) * Quaternion.AngleAxis(-_viewTilt, Vector3.right);
             _camera.transform.rotation = rotation;
 
-            if (_viewTilt < 0.5f)
+            if (_view.Is3D)
+            {
+                // 3D: どの向きから見ても盤面全体（を囲む球）が画面に収まる距離に置く（回転しても距離が変わらない）
+                _camera.orthographic = false;
+                _camera.fieldOfView = fieldOfView;
+
+                var size = _view.Size;
+                float depth = _view.StackDepth;
+                float radius = 0.5f * Mathf.Sqrt(size.x * size.x + size.y * size.y + depth * depth) * (1f + margin * 2f);
+                float tanV = Mathf.Tan(fieldOfView * 0.5f * Mathf.Deg2Rad);
+                float halfV = Mathf.Atan(tanV * available);
+                float halfH = Mathf.Atan(tanV * aspect);
+                float distance = radius / Mathf.Sin(Mathf.Min(halfV, halfH)) * _zoom;
+
+                var target = center + rotation * Vector3.up * (distance * tanV * hudFraction);
+                _camera.transform.position = target + rotation * new Vector3(0f, 0f, -distance);
+                _camera.nearClipPlane = 0.05f;
+                _camera.farClipPlane = distance + radius * 2f + 10f;
+            }
+            else if (_viewTilt < 0.5f)
             {
                 _camera.orthographic = true;
                 float sizeForHeight = extent.y * 0.5f / available;
                 float sizeForWidth = extent.x * 0.5f / aspect;
-                float orthographicSize = Mathf.Max(sizeForHeight, sizeForWidth);
+                float orthographicSize = Mathf.Max(sizeForHeight, sizeForWidth) * _zoom;
                 _camera.orthographicSize = orthographicSize;
 
                 // HUD の分だけ注視点を上にずらし、盤面を HUD の下の領域の中央に置く
@@ -377,6 +487,7 @@ namespace Mine3D.Game
                 float distance = Mathf.Max(halfHeight / (tanV * available), halfWidth / tanH);
                 // 手前側の縁はカメラに近いぶん大きく見えるので、その分だけ離す
                 distance += extent.y * 0.5f * Mathf.Sin(tiltRad);
+                distance *= _zoom;
 
                 var target = center + rotation * Vector3.up * (distance * tanV * hudFraction);
                 _camera.transform.position = target + rotation * new Vector3(0f, 0f, -distance);
@@ -404,6 +515,7 @@ namespace Mine3D.Game
             _previewHighlight = _draft.highlightNeighbors;
             _previewThickness = _draft.thickness;
             _previewLayerGap = _draft.layerGap;
+            _previewTilt = _draft.viewTilt;
             _configOpen = true;
         }
 
@@ -413,7 +525,10 @@ namespace Mine3D.Game
             {
                 // プレビュー中の見た目を、確定している設定に戻す
                 ApplyAppearance(_settings);
-                ResetCameraAngles();
+                if (_draft != null && !Mathf.Approximately(_draft.viewTilt, _settings.viewTilt))
+                {
+                    ResetCameraAngles();
+                }
                 FitCamera();
             }
             _configOpen = false;
@@ -433,8 +548,9 @@ namespace Mine3D.Game
                 ApplyAppearance(_draft);
                 FitCamera();
             }
-            if (!Mathf.Approximately(_draft.viewTilt, _viewTilt) || !Mathf.Approximately(_viewYaw, 0f))
+            if (!Mathf.Approximately(_draft.viewTilt, _previewTilt))
             {
+                _previewTilt = _draft.viewTilt;
                 _viewTilt = _draft.viewTilt;
                 _viewYaw = 0f;
                 FitCamera();
@@ -578,7 +694,7 @@ namespace Mine3D.Game
                 neighborChoice = GUILayout.Toolbar((int)_draft.solidNeighborMode, neighborLabels, GUILayout.Height(30));
                 GUILayout.Label(shapeForLabels == TileShape.Hexagon
                     ? "Hex prisms: '+ Vertex' is the same as '+ Edge'. Counts are for the middle layer."
-                    : "Counts are for a cell in the middle layer.", _noteStyle);
+                    : "Cubes are staggered by half a cell (6 neighbors in a layer, no corner-only contact); the offset alternates between layers.", _noteStyle);
             }
             else
             {
@@ -645,8 +761,8 @@ namespace Mine3D.Game
 
             _draft.highlightNeighbors = GUILayout.Toggle(_draft.highlightNeighbors, " Highlight neighbors of the cell under the cursor");
             GUILayout.Label(is3D
-                ? "Arrow keys: rotate / tilt (Home resets).  Tab or 1-9: focus a layer, 0: all layers."
-                : "Arrow keys rotate / tilt the camera during play (Home resets).", _noteStyle);
+                ? "Drag / arrow keys: rotate, wheel: zoom, Home: reset.  Tab or 1-9: focus a layer, 0: all."
+                : "Drag / arrow keys: rotate, wheel: zoom, Home: reset.", _noteStyle);
 
             PreviewAppearance();
 

@@ -9,8 +9,9 @@ namespace Mine3D.Game
     /// MinesweeperBoard の状態に合わせて各セルの見た目を決める。
     ///
     /// - 2D: 1 枚の平面。角柱の厚みは Config の Thickness で決まる。
-    /// - 3D: 同じ平面を層として積み重ねる。マスの高さは形で決まる（立方体は辺と同じ、六角柱は辺の 2 倍）。
+    /// - 3D: 平面を層として積み重ねる。マスの高さは形で決まる（立方体は辺と同じ、六角柱は辺の 2 倍）。
     ///   層 0 が最も手前（カメラ側）。特定の層にフォーカスすると、それ以外の層は小さく表示して奥が見えるようにする。
+    ///   開けたマスは本体を消して輪郭線（格子）だけを薄く残し、数字はマスの空間の中央にカメラの方を向けて浮かべる。
     ///
     /// 盤面の基準面（一番奥の層の底面）は z = 0 で、マスはカメラ側（-Z 方向）へ伸びる。
     /// </summary>
@@ -49,6 +50,12 @@ namespace Mine3D.Game
         [SerializeField] private Color explodedColor = new Color(0.90f, 0.20f, 0.20f);
         [SerializeField] private Color mineColor = new Color(0.72f, 0.45f, 0.45f);
 
+        [Header("3D の開けたマス")]
+        [SerializeField, Tooltip("開けたマスに残す輪郭線の色")]
+        private Color frameColor = new Color(0.36f, 0.42f, 0.52f);
+        [SerializeField, Tooltip("カーソルを合わせた開けたマスの輪郭線の色")]
+        private Color frameHoverColor = new Color(0.92f, 0.95f, 1.00f);
+
         [Header("隣接マスの強調（カーソルを合わせたマスの近傍）")]
         [SerializeField] private Color hiddenNeighborColor = new Color(0.36f, 0.70f, 0.68f);
         [SerializeField] private Color flaggedNeighborColor = new Color(1.00f, 0.78f, 0.42f);
@@ -64,6 +71,20 @@ namespace Mine3D.Game
         private const string FlagText = "F";
         private const string MineText = "●";
         private const string WrongFlagText = "×";
+
+        // 3D で暗い背景に浮かべる数字の色（明るめ。配列より大きい数は最後の色）
+        private static readonly Color[] FloatingNumberColors =
+        {
+            Color.clear,
+            new Color(0.45f, 0.70f, 1.00f), // 1
+            new Color(0.45f, 0.92f, 0.45f), // 2
+            new Color(1.00f, 0.45f, 0.45f), // 3
+            new Color(0.78f, 0.58f, 1.00f), // 4
+            new Color(1.00f, 0.66f, 0.30f), // 5
+            new Color(0.30f, 0.92f, 0.92f), // 6
+            new Color(1.00f, 1.00f, 1.00f), // 7
+            new Color(1.00f, 0.90f, 0.40f), // 8 以上
+        };
 
         // 古典的なマインスイーパの数字色（9 以上は暗い色でまとめる）
         private static readonly Color[] NumberColors =
@@ -82,8 +103,11 @@ namespace Mine3D.Game
         private readonly List<CellView> _cells = new List<CellView>();
         private readonly Dictionary<string, Mesh> _meshes = new Dictionary<string, Mesh>();
         private readonly HashSet<int> _highlighted = new HashSet<int>();
+        private readonly Dictionary<string, Mesh> _frameMeshes = new Dictionary<string, Mesh>();
         private Material _bodyMaterial;
+        private Material _frameMaterial;
         private Font _font;
+        private Camera _viewCamera;
         private MinesweeperBoard _board;
         private int _hoverIndex = -1;
 
@@ -91,7 +115,7 @@ namespace Mine3D.Game
         private bool _is3D;
         private int _layers = 1;
         private int _planarCount;
-        private Vector2[] _planarPositions = new Vector2[0];
+        private Vector2[] _cellPositions = new Vector2[0];
         private float _cellHeight = 1f;   // 3D: マス 1 つの高さ（ワールド単位）
         private float _thicknessUnit = 1f; // 2D: 厚みの基準（ワールド単位）
 
@@ -134,6 +158,12 @@ namespace Mine3D.Game
             RefreshAll();
         }
 
+        /// <summary>3D で数字をカメラの方へ向けるために使うカメラ。</summary>
+        public void SetCamera(Camera viewCamera)
+        {
+            _viewCamera = viewCamera;
+        }
+
         /// <summary>3D で特定の層にフォーカスする（-1 ですべての層を通常表示）。</summary>
         public void SetFocusLayer(int layer)
         {
@@ -145,10 +175,9 @@ namespace Mine3D.Game
 
         /// <summary>盤面に合わせてセルを作り直す。</summary>
         /// <param name="board">盤面ロジック。</param>
-        /// <param name="tiling">1 層分の敷き詰め。</param>
-        /// <param name="layers">層の数（2D は 1）。</param>
+        /// <param name="layerTilings">層ごとの敷き詰め（2D は 1 つ）。層 0 が最も手前。</param>
         /// <param name="is3D">3D 表示にするか（マスの高さを形から決め、層を積み重ねる）。</param>
-        public void Build(MinesweeperBoard board, Tiling tiling, int layers, bool is3D)
+        public void Build(MinesweeperBoard board, IReadOnlyList<Tiling> layerTilings, bool is3D)
         {
             EnsureResources();
             Clear();
@@ -157,39 +186,41 @@ namespace Mine3D.Game
             _hoverIndex = -1;
             _highlighted.Clear();
             _is3D = is3D;
-            _layers = Mathf.Max(1, layers);
-            _planarCount = tiling.CellCount;
+            _layers = Mathf.Max(1, layerTilings.Count);
+            _planarCount = layerTilings[0].CellCount;
             _focusLayer = -1;
 
-            float side = GetSideLength(tiling.Shape);
-            float unitX = (float)tiling.UnitX * side;
-            float unitY = (float)tiling.UnitY * side;
+            var shape = layerTilings[0].Shape;
+            float side = GetSideLength(shape);
+            int cellCount = _planarCount * _layers;
 
             // 各セルの頂点をワールド座標（格子の y は下向きなので反転）に変換し、全体の範囲を求める
-            var polygons = new Vector2[_planarCount][];
+            var polygons = new Vector2[cellCount][];
             var min = new Vector2(float.MaxValue, float.MaxValue);
             var max = new Vector2(float.MinValue, float.MinValue);
-            for (int i = 0; i < _planarCount; i++)
+            for (int layer = 0; layer < _layers; layer++)
             {
-                var lattice = tiling.GetVertices(i);
-                var polygon = new Vector2[lattice.Count];
-                for (int v = 0; v < lattice.Count; v++)
+                var tiling = layerTilings[layer];
+                float unitX = (float)tiling.UnitX * side;
+                float unitY = (float)tiling.UnitY * side;
+                for (int p = 0; p < _planarCount; p++)
                 {
-                    polygon[v] = new Vector2(lattice[v].X * unitX, -lattice[v].Y * unitY);
-                    min = Vector2.Min(min, polygon[v]);
-                    max = Vector2.Max(max, polygon[v]);
+                    var lattice = tiling.GetVertices(p);
+                    var polygon = new Vector2[lattice.Count];
+                    for (int v = 0; v < lattice.Count; v++)
+                    {
+                        polygon[v] = new Vector2(lattice[v].X * unitX, -lattice[v].Y * unitY);
+                        min = Vector2.Min(min, polygon[v]);
+                        max = Vector2.Max(max, polygon[v]);
+                    }
+                    polygons[p + layer * _planarCount] = polygon;
                 }
-                polygons[i] = polygon;
             }
             Size = max - min;
             var boardCenter = (min + max) * 0.5f;
 
-            // 1 層分のセルの形と位置
-            _planarPositions = new Vector2[_planarCount];
-            var meshes = new Mesh[_planarCount];
-            var labelHeights = new float[_planarCount];
-            var thicknessUnits = new float[_planarCount];
-            for (int i = 0; i < _planarCount; i++)
+            _cellPositions = new Vector2[cellCount];
+            for (int i = 0; i < cellCount; i++)
             {
                 var polygon = polygons[i];
                 var center = Vector2.zero;
@@ -200,40 +231,44 @@ namespace Mine3D.Game
                 float innerRadius = PrismMeshBuilder.InnerRadius(polygon, center);
                 float shrink = Mathf.Max(0.5f, 1f - gap * 0.5f / innerRadius);
                 var local = new Vector2[polygon.Length];
-                for (int v = 0; v < polygon.Length; v++) local[v] = (polygon[v] - center) * shrink;
+                var localMin = new Vector2(float.MaxValue, float.MaxValue);
+                var localMax = new Vector2(float.MinValue, float.MinValue);
+                for (int v = 0; v < polygon.Length; v++)
+                {
+                    local[v] = (polygon[v] - center) * shrink;
+                    localMin = Vector2.Min(localMin, local[v]);
+                    localMax = Vector2.Max(localMax, local[v]);
+                }
 
-                _planarPositions[i] = center - boardCenter;
-                meshes[i] = GetMesh(local);
-                labelHeights[i] = innerRadius * labelRatio;
-
+                float thicknessUnit;
                 if (is3D)
                 {
-                    // 立方体は高さ＝辺の長さ、六角柱は高さ＝辺の長さの 2 倍（見た目上の辺＝すき間を除いた辺）
-                    float edge = (local[1] - local[0]).magnitude;
-                    _cellHeight = edge * (tiling.Shape == TileShape.Hexagon ? 2f : 1f);
-                    thicknessUnits[i] = _cellHeight;
+                    // 立方体は高さ＝辺の長さ（＝幅）、六角柱は高さ＝辺の長さの 2 倍（見た目上の辺＝すき間を除いた辺）
+                    _cellHeight = shape == TileShape.Hexagon
+                        ? (local[1] - local[0]).magnitude * 2f
+                        : localMax.x - localMin.x;
+                    thicknessUnit = _cellHeight;
                 }
                 else
                 {
                     _thicknessUnit = innerRadius * 2f;
-                    thicknessUnits[i] = _thicknessUnit;
+                    thicknessUnit = _thicknessUnit;
                 }
-            }
 
-            for (int layer = 0; layer < _layers; layer++)
-            {
-                for (int p = 0; p < _planarCount; p++)
-                {
-                    int index = p + layer * _planarCount;
-                    string name = _is3D
-                        ? $"Cell_L{layer + 1}_{tiling.GetColumn(p)}_{tiling.GetRow(p)}"
-                        : $"Cell_{tiling.GetColumn(p)}_{tiling.GetRow(p)}";
-                    var cellObject = new GameObject(name);
-                    cellObject.transform.SetParent(transform, false);
-                    var cell = cellObject.AddComponent<CellView>();
-                    cell.Initialize(index, meshes[p], _bodyMaterial, _font, labelHeights[p], thicknessUnits[p], sideShade);
-                    _cells.Add(cell);
-                }
+                int layer = i / _planarCount;
+                int planar = i % _planarCount;
+                var tiling = layerTilings[layer];
+                string name = _is3D
+                    ? $"Cell_L{layer + 1}_{tiling.GetColumn(planar)}_{tiling.GetRow(planar)}"
+                    : $"Cell_{tiling.GetColumn(planar)}_{tiling.GetRow(planar)}";
+
+                _cellPositions[i] = center - boardCenter;
+                var cellObject = new GameObject(name);
+                cellObject.transform.SetParent(transform, false);
+                var cell = cellObject.AddComponent<CellView>();
+                cell.Initialize(i, GetMesh(local), is3D ? GetFrameMesh(local) : null, _bodyMaterial, _frameMaterial,
+                    _font, innerRadius * labelRatio, thicknessUnit, sideShade);
+                _cells.Add(cell);
             }
 
             ApplyLayout();
@@ -283,9 +318,9 @@ namespace Mine3D.Game
             for (int i = 0; i < _cells.Count; i++)
             {
                 int layer = GetLayer(i);
-                var planar = _planarPositions[i % _planarCount];
+                var position = _cellPositions[i];
                 float z = _is3D ? -(_layers - 1 - layer) * _cellHeight * (1f + _layerGap) : 0f;
-                _cells[i].transform.localPosition = new Vector3(planar.x, planar.y, z);
+                _cells[i].transform.localPosition = new Vector3(position.x, position.y, z);
             }
         }
 
@@ -321,30 +356,47 @@ namespace Mine3D.Game
             bool neighbor = !hover && _highlighted.Contains(index);
             bool ghost = _is3D && _focusLayer >= 0 && GetLayer(index) != _focusLayer;
 
-            Color color;
-            float height;
-            string text;
-            Color textColor;
-            Describe(index, hover, neighbor, out color, out height, out text, out textColor);
-
-            float footprint = 1f;
+            var look = Describe(index, hover, neighbor);
             if (ghost)
             {
                 // フォーカス外の層は小さく暗く表示する（強調中の隣接マスは少し大きく、色もそのまま）
-                footprint = neighbor ? ghostHighlightScale : ghostScale;
-                if (!neighbor) color = new Color(color.r * ghostBrightness, color.g * ghostBrightness, color.b * ghostBrightness, color.a);
+                look.Footprint = neighbor ? ghostHighlightScale : ghostScale;
+                if (!neighbor)
+                {
+                    look.Color = new Color(look.Color.r * ghostBrightness, look.Color.g * ghostBrightness, look.Color.b * ghostBrightness, look.Color.a);
+                }
+                // 開けたマスはフォーカス外では隠す（強調中の隣接マスは位置が分かるように小さな板で示す）
+                if (!look.ShowBody && neighbor)
+                {
+                    look.ShowBody = true;
+                    look.Color = revealedNeighborColor;
+                    look.Height = RevealedHeightRatio3D;
+                }
             }
 
-            _cells[index].Apply(color, height, text, textColor, footprint);
+            _cells[index].Apply(look);
         }
 
-        // セルの状態から、色・厚み（基準に対する比率）・ラベルを決める
-        private void Describe(int index, bool hover, bool neighbor, out Color color, out float height, out string text, out Color textColor)
+        // セルの状態から見た目を決める
+        private CellLook Describe(int index, bool hover, bool neighbor)
         {
             float hiddenHeight = _is3D ? 1f : _thickness;
             float revealedHeight = _is3D
                 ? RevealedHeightRatio3D
                 : Mathf.Max(MinRevealedHeight2D, _thickness * RevealedHeightRatio2D);
+
+            var look = new CellLook
+            {
+                Color = hiddenColor,
+                Height = hiddenHeight,
+                ShowBody = true,
+                Text = string.Empty,
+                TextColor = Color.clear,
+                FloatingLabel = false,
+                ShowFrame = false,
+                FrameColor = frameColor,
+                Footprint = 1f,
+            };
 
             var state = _board.GetState(index);
             bool isMine = _board.IsMine(index);
@@ -352,46 +404,81 @@ namespace Mine3D.Game
             // 決着後は答え合わせとして地雷や誤った旗を見せる
             if (_board.Status == GameStatus.Lost)
             {
-                if (index == _board.ExplodedIndex)
+                if (index == _board.ExplodedIndex || (isMine && state != CellState.Flagged))
                 {
-                    color = explodedColor; height = revealedHeight; text = MineText; textColor = Color.black;
-                    return;
-                }
-                if (isMine && state != CellState.Flagged)
-                {
-                    color = mineColor; height = revealedHeight; text = MineText; textColor = Color.black;
-                    return;
+                    look.Color = index == _board.ExplodedIndex ? explodedColor : mineColor;
+                    if (_is3D)
+                    {
+                        // 3D では地雷のマスを（小さめの）塊として残す
+                        look.Height = hiddenHeight;
+                        look.Footprint = 0.6f;
+                        look.ShowFrame = true;
+                    }
+                    else
+                    {
+                        look.Height = revealedHeight;
+                        look.Text = MineText;
+                        look.TextColor = Color.black;
+                    }
+                    return look;
                 }
                 if (!isMine && state == CellState.Flagged)
                 {
-                    color = flaggedColor * 0.7f; height = hiddenHeight; text = WrongFlagText; textColor = Color.black;
-                    return;
+                    look.Color = flaggedColor * 0.7f;
+                    look.Text = WrongFlagText;
+                    look.TextColor = Color.black;
+                    return look;
                 }
             }
             else if (_board.Status == GameStatus.Won && isMine)
             {
-                color = flaggedColor; height = hiddenHeight; text = FlagText; textColor = Color.black;
-                return;
+                look.Color = flaggedColor;
+                look.Text = FlagText;
+                look.TextColor = Color.black;
+                return look;
             }
 
             switch (state)
             {
                 case CellState.Flagged:
-                    color = neighbor ? flaggedNeighborColor : flaggedColor;
-                    height = hiddenHeight; text = FlagText; textColor = Color.black;
-                    return;
+                    look.Color = neighbor ? flaggedNeighborColor : flaggedColor;
+                    look.Text = FlagText;
+                    look.TextColor = Color.black;
+                    return look;
+
                 case CellState.Revealed:
                     int count = _board.GetAdjacentMineCount(index);
-                    color = hover ? revealedHoverColor : neighbor ? revealedNeighborColor : revealedColor;
-                    height = revealedHeight;
-                    text = count > 0 ? count.ToString() : string.Empty;
-                    textColor = count < NumberColors.Length ? NumberColors[count] : Color.black;
-                    return;
+                    look.Text = count > 0 ? count.ToString() : string.Empty;
+                    if (_is3D)
+                    {
+                        // 本体を消して輪郭線だけを残し、数字は空間の中央に浮かべる
+                        look.ShowBody = false;
+                        look.ShowFrame = true;
+                        look.FrameColor = hover ? frameHoverColor : neighbor ? revealedNeighborColor : frameColor;
+                        look.FloatingLabel = true;
+                        look.TextColor = hover || neighbor
+                            ? Color.white
+                            : FloatingNumberColors[Mathf.Min(count, FloatingNumberColors.Length - 1)];
+                    }
+                    else
+                    {
+                        look.Color = hover ? revealedHoverColor : neighbor ? revealedNeighborColor : revealedColor;
+                        look.Height = revealedHeight;
+                        look.TextColor = count < NumberColors.Length ? NumberColors[count] : Color.black;
+                    }
+                    return look;
+
                 default:
-                    color = hover ? hiddenHoverColor : neighbor ? hiddenNeighborColor : hiddenColor;
-                    height = hiddenHeight; text = string.Empty; textColor = Color.clear;
-                    return;
+                    look.Color = hover ? hiddenHoverColor : neighbor ? hiddenNeighborColor : hiddenColor;
+                    return look;
             }
+        }
+
+        private void LateUpdate()
+        {
+            if (!_is3D || _viewCamera == null) return;
+            var rotation = _viewCamera.transform.rotation;
+            foreach (var cell in _cells) cell.FaceCamera(rotation);
         }
 
         private void Clear()
@@ -407,6 +494,12 @@ namespace Mine3D.Game
                 if (mesh != null) Destroy(mesh);
             }
             _meshes.Clear();
+
+            foreach (var mesh in _frameMeshes.Values)
+            {
+                if (mesh != null) Destroy(mesh);
+            }
+            _frameMeshes.Clear();
         }
 
         private float GetSideLength(TileShape shape)
@@ -422,16 +515,35 @@ namespace Mine3D.Game
         // 同じ形（三角形なら上向き・下向き）のセルは同じメッシュを共有する
         private Mesh GetMesh(Vector2[] localPolygon)
         {
-            var key = new System.Text.StringBuilder();
-            foreach (var p in localPolygon) key.Append(p.x.ToString("F3")).Append(',').Append(p.y.ToString("F3")).Append(';');
-            string k = key.ToString();
-
+            string k = PolygonKey(localPolygon);
             if (!_meshes.TryGetValue(k, out var mesh))
             {
                 mesh = PrismMeshBuilder.Build(localPolygon, $"CellPrism_{localPolygon.Length}_{_meshes.Count}");
                 _meshes.Add(k, mesh);
             }
             return mesh;
+        }
+
+        private Mesh GetFrameMesh(Vector2[] localPolygon)
+        {
+            string k = PolygonKey(localPolygon);
+            if (!_frameMeshes.TryGetValue(k, out var mesh))
+            {
+                mesh = PrismMeshBuilder.BuildFrame(localPolygon, $"CellFrame_{localPolygon.Length}_{_frameMeshes.Count}");
+                _frameMeshes.Add(k, mesh);
+            }
+            return mesh;
+        }
+
+        private static string PolygonKey(Vector2[] polygon)
+        {
+            var key = new System.Text.StringBuilder();
+            foreach (var p in polygon)
+            {
+                key.Append(p.x.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+                key.Append(p.y.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(';');
+            }
+            return key.ToString();
         }
 
         private void EnsureResources()
@@ -447,6 +559,7 @@ namespace Mine3D.Game
                 var shader = Shader.Find("Universal Render Pipeline/Unlit");
                 if (shader == null) shader = Shader.Find("Unlit/Color");
                 _bodyMaterial = new Material(shader) { name = "CellBody (Runtime)" };
+                _frameMaterial = new Material(shader) { name = "CellFrame (Runtime)" };
             }
         }
 
@@ -454,6 +567,7 @@ namespace Mine3D.Game
         {
             Clear();
             if (_bodyMaterial != null) Destroy(_bodyMaterial);
+            if (_frameMaterial != null) Destroy(_frameMaterial);
         }
     }
 }

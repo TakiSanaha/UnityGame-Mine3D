@@ -74,7 +74,7 @@ namespace Mine3D.Game
         /// <summary>2D の隣接の定義。</summary>
         public NeighborMode neighborMode = NeighborMode.EdgeOrVertex;
 
-        /// <summary>3D のマスの形（Square = 立方体、Hexagon = 六角柱。三角形は使わない）。</summary>
+        /// <summary>3D のマスの形（Square = 互い違いの立方体、Hexagon = 六角柱。三角形は使わない）。</summary>
         public TileShape solidShape = TileShape.Hexagon;
 
         /// <summary>3D の隣接の定義。</summary>
@@ -214,15 +214,18 @@ namespace Mine3D.Game
             }
         }
 
-        /// <summary>3D で、形と隣接定義の組み合わせから内側のセル（中間の層）が持つ近傍の数。</summary>
+        /// <summary>
+        /// 3D で、形と隣接定義の組み合わせから内側のセル（中間の層）が持つ近傍の数。
+        /// 立方体は互い違いに並べる（層内 6 ＋ 上下の層それぞれ 面 2・辺 2・頂点 4）。
+        /// </summary>
         public static int GetSolidNeighborCount(TileShape shape, SolidNeighborMode mode)
         {
             if (shape == TileShape.Hexagon) return mode == SolidNeighborMode.Face ? 8 : 20;
             switch (mode)
             {
-                case SolidNeighborMode.Face: return 6;
-                case SolidNeighborMode.FaceOrEdge: return 18;
-                default: return 26;
+                case SolidNeighborMode.Face: return 10;
+                case SolidNeighborMode.FaceOrEdge: return 14;
+                default: return 22;
             }
         }
 

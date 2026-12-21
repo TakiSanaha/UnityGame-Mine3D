@@ -172,5 +172,20 @@ namespace Mine3D.Core.Tests
             }
             Assert.AreEqual(GameStatus.Won, board.Status);
         }
+
+        [Test]
+        public void StaggeredSquare_HasSixEdgeNeighborsAndNoVertexOnlyContacts()
+        {
+            var tiling = Tiling.Create(TileShape.StaggeredSquare, 8, 8);
+            var edge = tiling.CreateTopology(NeighborMode.EdgeOnly);
+            var vertex = tiling.CreateTopology(NeighborMode.EdgeOrVertex);
+
+            Assert.AreEqual(6, edge.GetNeighbors(Index(tiling, 4, 4)).Count);
+            Assert.AreEqual(6, edge.GetNeighbors(Index(tiling, 5, 4)).Count);
+            for (int i = 0; i < tiling.CellCount; i++)
+            {
+                CollectionAssert.AreEquivalent(edge.GetNeighbors(i), vertex.GetNeighbors(i));
+            }
+        }
     }
 }

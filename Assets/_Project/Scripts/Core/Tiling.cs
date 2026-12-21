@@ -14,6 +14,12 @@ namespace Mine3D.Core
 
         /// <summary>正六角形（頂点が上を向く向き。奇数行を半マス右にずらす）。</summary>
         Hexagon,
+
+        /// <summary>
+        /// 互い違いの正方形（レンガ積み）。1 列おきに半マス下にずらし、1 マスが 6 マスと辺で接する
+        /// （頂点だけで接するマスがない）。3D の立方体で使う。
+        /// </summary>
+        StaggeredSquare,
     }
 
     /// <summary>
@@ -88,7 +94,14 @@ namespace Mine3D.Core
         public TilingTopology CreateTopology(NeighborMode mode) => new TilingTopology(this, mode);
 
         /// <summary>形と大きさを指定して敷き詰めを作る。</summary>
-        public static Tiling Create(TileShape shape, int columns, int rows)
+        /// <param name="shape">セルの形。</param>
+        /// <param name="columns">列数。</param>
+        /// <param name="rows">行数。</param>
+        /// <param name="phase">
+        /// 互い違いの正方形でずらす列（0 なら奇数列、1 なら偶数列を半マス下げる）。
+        /// 3D で層ごとに 0 と 1 を交互に使うと、層同士のずれが互い違いになる。ほかの形では無視する。
+        /// </param>
+        public static Tiling Create(TileShape shape, int columns, int rows, int phase = 0)
         {
             if (columns <= 0) throw new ArgumentOutOfRangeException(nameof(columns), "列数は 1 以上にしてください。");
             if (rows <= 0) throw new ArgumentOutOfRangeException(nameof(rows), "行数は 1 以上にしてください。");
@@ -98,6 +111,7 @@ namespace Mine3D.Core
                 case TileShape.Square: return CreateSquare(columns, rows);
                 case TileShape.Triangle: return CreateTriangle(columns, rows);
                 case TileShape.Hexagon: return CreateHexagon(columns, rows);
+                case TileShape.StaggeredSquare: return CreateStaggeredSquare(columns, rows, phase);
                 default: throw new ArgumentOutOfRangeException(nameof(shape));
             }
         }
@@ -148,6 +162,32 @@ namespace Mine3D.Core
                 }
             }
             return new Tiling(TileShape.Triangle, columns, rows, 0.5, Math.Sqrt(3.0) / 2.0, cells);
+        }
+
+        // 互い違いの正方形: x は辺の長さ、y は辺の半分を 1 単位とする。
+        // ずらす列の正方形は y が 1 単位（半マス）下がる。左右の辺の中点も頂点に含めることで、
+        // 半マスずれた隣の列の正方形と「辺の一部」を共有していることを、頂点の一致で判定できるようにしている。
+        private static Tiling CreateStaggeredSquare(int columns, int rows, int phase)
+        {
+            var cells = new LatticePoint[columns * rows][];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    int shift = ((c + phase) % 2 + 2) % 2; // 0 か 1
+                    int top = 2 * r + shift;
+                    cells[c + r * columns] = new[]
+                    {
+                        new LatticePoint(c, top),
+                        new LatticePoint(c + 1, top),
+                        new LatticePoint(c + 1, top + 1),
+                        new LatticePoint(c + 1, top + 2),
+                        new LatticePoint(c, top + 2),
+                        new LatticePoint(c, top + 1),
+                    };
+                }
+            }
+            return new Tiling(TileShape.StaggeredSquare, columns, rows, 1.0, 0.5, cells);
         }
 
         // 正六角形（頂点が上）: x は幅の半分（√3/2）、y は辺の半分（1/2）を 1 単位とする。

@@ -122,5 +122,95 @@ namespace Mine3D.Core.Tests
             board.Reveal(topology.ToIndex(15, 0));
             Assert.AreEqual(GameStatus.Won, board.Status);
         }
+
+        // ---- 互い違いの立方体（層内は 1 列おきに半マスずらし、層ごとにずらす列を入れ替える） ----
+
+        private static LayeredTopology CreateStaggered(SolidNeighborMode mode, int columns = 8, int rows = 8, int layers = 3)
+        {
+            var tilings = new Tiling[layers];
+            for (int layer = 0; layer < layers; layer++)
+            {
+                tilings[layer] = Tiling.Create(TileShape.StaggeredSquare, columns, rows, layer % 2);
+            }
+            return new LayeredTopology(tilings, mode);
+        }
+
+        // 中間の層: 層内 6（面）＋ 上下の層それぞれ 面 2・辺 2・頂点 4
+        [TestCase(SolidNeighborMode.Face, 10)]
+        [TestCase(SolidNeighborMode.FaceOrEdge, 14)]
+        [TestCase(SolidNeighborMode.FaceEdgeOrVertex, 22)]
+        public void StaggeredCubes_MiddleLayer_NeighborCounts(SolidNeighborMode mode, int expected)
+        {
+            var topology = CreateStaggered(mode);
+            // ずれていない列・ずれた列の両方を確認する
+            Assert.AreEqual(expected, topology.GetNeighbors(topology.ToIndex(4 + 3 * 8, 1)).Count);
+            Assert.AreEqual(expected, topology.GetNeighbors(topology.ToIndex(5 + 3 * 8, 1)).Count);
+        }
+
+        [Test]
+        public void StaggeredCubes_WithinLayer_SixFaceNeighborsAndNoOthers()
+        {
+            var topology = CreateStaggered(SolidNeighborMode.FaceEdgeOrVertex);
+            int index = topology.ToIndex(4 + 3 * 8, 1);
+            var sameLayer = topology.GetNeighbors(index).Where(n => topology.GetLayer(n) == 1).ToList();
+            Assert.AreEqual(6, sameLayer.Count);
+
+            // 同じ層の隣はすべて面で接している（Face モードでも同じ 6 つ）
+            var face = CreateStaggered(SolidNeighborMode.Face);
+            CollectionAssert.AreEquivalent(sameLayer, face.GetNeighbors(index).Where(n => face.GetLayer(n) == 1));
+        }
+
+        [Test]
+        public void StaggeredCubes_FaceNeighborsInOtherLayers_AreTheTwoOverlappingCells()
+        {
+            var topology = CreateStaggered(SolidNeighborMode.Face);
+            int column = 4;
+            int index = topology.ToIndex(column + 3 * 8, 1);
+            foreach (int layer in new[] { 0, 2 })
+            {
+                var others = topology.GetNeighbors(index).Where(n => topology.GetLayer(n) == layer).ToList();
+                Assert.AreEqual(2, others.Count, $"layer={layer}");
+                // 真上・真下の層では、同じ列で半マスずれた 2 つのマスと面で接する
+                foreach (int n in others)
+                {
+                    Assert.AreEqual(column, topology.GetPlanarIndex(n) % 8);
+                }
+            }
+        }
+
+        [Test]
+        public void StaggeredCubes_LayersAlternateTheShiftedColumns()
+        {
+            var even = Tiling.Create(TileShape.StaggeredSquare, 4, 4, 0);
+            var odd = Tiling.Create(TileShape.StaggeredSquare, 4, 4, 1);
+            // 列 0 は phase 0 ではずれず、phase 1 では半マス下がる
+            Assert.AreEqual(0, even.GetVertices(0)[0].Y);
+            Assert.AreEqual(1, odd.GetVertices(0)[0].Y);
+        }
+
+        [Test]
+        public void StaggeredCubes_OuterLayer_NeighborCounts()
+        {
+            Assert.AreEqual(8, CreateStaggered(SolidNeighborMode.Face).GetNeighbors(4 + 3 * 8).Count);
+            Assert.AreEqual(10, CreateStaggered(SolidNeighborMode.FaceOrEdge).GetNeighbors(4 + 3 * 8).Count);
+            Assert.AreEqual(14, CreateStaggered(SolidNeighborMode.FaceEdgeOrVertex).GetNeighbors(4 + 3 * 8).Count);
+        }
+
+        [Test]
+        public void StaggeredCubes_AreSymmetricAndPlayable()
+        {
+            var topology = CreateStaggered(SolidNeighborMode.FaceEdgeOrVertex, 6, 5);
+            for (int i = 0; i < topology.CellCount; i++)
+            {
+                foreach (int n in topology.GetNeighbors(i))
+                {
+                    CollectionAssert.Contains(topology.GetNeighbors(n), i);
+                }
+            }
+
+            var board = new MinesweeperBoard(CreateStaggered(SolidNeighborMode.Face), 15, 3);
+            board.Reveal(40);
+            Assert.AreNotEqual(GameStatus.Lost, board.Status);
+        }
     }
 }

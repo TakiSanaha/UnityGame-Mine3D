@@ -59,6 +59,51 @@ namespace Mine3D.Game
             return mesh;
         }
 
+        /// <summary>
+        /// 角柱の輪郭線（ワイヤーフレーム）のメッシュを作る。厚みは 1（z = -0.5〜+0.5）。
+        /// 開けたマスの位置が分かるように、格子として薄く残すのに使う。
+        /// 辺の途中にある頂点（一直線上の点）からは縦の線を引かない。
+        /// </summary>
+        public static Mesh BuildFrame(IReadOnlyList<Vector2> polygon, string name)
+        {
+            const float front = -0.5f;
+            const float back = 0.5f;
+            var vertices = new List<Vector3>();
+            var indices = new List<int>();
+            int count = polygon.Count;
+
+            for (int i = 0; i < count; i++)
+            {
+                var a = polygon[i];
+                var b = polygon[(i + 1) % count];
+                AddLine(vertices, indices, To3(a, front), To3(b, front));
+                AddLine(vertices, indices, To3(a, back), To3(b, back));
+
+                var prev = polygon[(i + count - 1) % count];
+                if (!IsCollinear(prev, a, b)) AddLine(vertices, indices, To3(a, front), To3(a, back));
+            }
+
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(vertices);
+            mesh.SetIndices(indices, MeshTopology.Lines, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static void AddLine(List<Vector3> vertices, List<int> indices, Vector3 a, Vector3 b)
+        {
+            indices.Add(vertices.Count);
+            vertices.Add(a);
+            indices.Add(vertices.Count);
+            vertices.Add(b);
+        }
+
+        private static bool IsCollinear(Vector2 a, Vector2 b, Vector2 c)
+        {
+            float cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            return Mathf.Abs(cross) < 1e-5f;
+        }
+
         /// <summary>多角形の中心から各辺までの最短距離（内接円の半径。正多角形の場合）。</summary>
         public static float InnerRadius(IReadOnlyList<Vector2> polygon, Vector2 center)
         {

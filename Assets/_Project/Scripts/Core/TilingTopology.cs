@@ -14,8 +14,8 @@ namespace Mine3D.Core
     }
 
     /// <summary>
-    /// <see cref="Tiling"/> のセル同士が共有する頂点の数から隣接関係を求めるトポロジ。
-    /// 共有頂点が 2 つ以上なら「辺を共有」、1 つなら「頂点だけを共有」とみなす。
+    /// <see cref="Tiling"/> のセル同士が共有する頂点から隣接関係を求めるトポロジ。
+    /// 共有する点が一直線上に 2 つ以上なら「辺を共有」、1 つなら「頂点だけを共有」とみなす。
     /// 形ごとの特別扱いがないので、新しい敷き詰めを追加しても隣接の計算はそのまま使える。
     /// </summary>
     public sealed class TilingTopology : IBoardTopology
@@ -46,8 +46,13 @@ namespace Mine3D.Core
 
         private static int[][] BuildNeighbors(Tiling tiling, NeighborMode mode)
         {
-            int requiredSharedVertices = mode == NeighborMode.EdgeOnly ? 2 : 1;
-            return SharedVertexNeighbors.Build(tiling.CellCount, tiling.GetVertices, requiredSharedVertices);
+            var minimum = mode == NeighborMode.EdgeOnly ? ContactKind.Edge : ContactKind.Vertex;
+            return SharedVertexNeighbors.Build(tiling.CellCount, i => ToPoints(tiling.GetVertices(i)), minimum);
+        }
+
+        private static IEnumerable<(int X, int Y, int Z)> ToPoints(IReadOnlyList<LatticePoint> vertices)
+        {
+            foreach (var v in vertices) yield return (v.X, v.Y, 0);
         }
     }
 }
