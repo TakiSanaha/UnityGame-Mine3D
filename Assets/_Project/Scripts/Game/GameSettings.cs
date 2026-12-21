@@ -14,12 +14,12 @@ namespace Mine3D.Game
         Layered3D,
     }
 
-    /// <summary>難易度。</summary>
-    public enum DifficultyLevel
+    /// <summary>盤面（空間）の大きさ。</summary>
+    public enum SizePreset
     {
-        Beginner,
-        Intermediate,
-        Expert,
+        Small,
+        Medium,
+        Large,
         Custom,
     }
 
@@ -34,24 +34,32 @@ namespace Mine3D.Game
             Mines = mines;
         }
 
+        /// <summary>横（列数）。</summary>
         public int Columns { get; }
+
+        /// <summary>縦（行数）。</summary>
         public int Rows { get; }
+
+        /// <summary>高さ（層の数。2D は 1）。</summary>
         public int Layers { get; }
+
         public int Mines { get; }
         public int CellCount => Columns * Rows * Layers;
     }
 
     /// <summary>
     /// Config メニューで選ぶゲーム設定。PlayerPrefs に保存して次回起動時にも引き継ぐ。
-    /// 2D と 3D で形・隣接の設定は別々に持つ（モードを切り替えても、それぞれの選択を覚えておく）。
+    /// 2D と 3D で形・大きさ・地雷の割合は別々に持つ（モードを切り替えても、それぞれの選択を覚えておく）。
     /// </summary>
     [Serializable]
     public sealed class GameSettings
     {
-        public const int MinColumns = 2;
-        public const int MaxColumns = 60;
-        public const int MinRows = 2;
-        public const int MaxRows = 40;
+        public const int Min2D = 2;
+        public const int Max2D = 60;
+        public const int Min3D = 2;
+        public const int Max3D = 24;
+        public const float MinMineDensity = 0.01f;
+        public const float MaxMineDensity = 0.4f;
         public const float MinThickness = 0.05f;
         public const float MaxThickness = 2f;
         public const float MaxViewTilt = 70f;
@@ -59,34 +67,33 @@ namespace Mine3D.Game
 
         private const string PrefsKey = "Mine3D.GameSettings";
 
-        // 地雷の密度。2D はクラシックな正方形版の初級・中級・上級に合わせた値。
-        // 3D は 1 マスの近傍が多く数字が大きくなりやすいので、低めにしている。
-        private static readonly float[] Densities2D = { 10f / 81f, 40f / 256f, 99f / 480f };
-        private static readonly float[] Densities3D = { 0.07f, 0.10f, 0.13f };
+        // プリセットの大きさ（小・中・大）
+        private static readonly int[] PresetSizes2D = { 10, 20, 30 };
+        private static readonly int[] PresetSizes3D = { 6, 12, 18 };
 
         // ---- ルール（変えると新しいゲームになる） ----
 
         public BoardDimension dimension = BoardDimension.Plane2D;
 
-        /// <summary>2D のマスの形。</summary>
+        /// <summary>2D のマスの形（Square または Hexagon）。</summary>
         public TileShape shape = TileShape.Square;
 
-        /// <summary>2D の隣接の定義。</summary>
-        public NeighborMode neighborMode = NeighborMode.EdgeOrVertex;
-
-        /// <summary>3D のマスの形（Square = 互い違いの立方体、Hexagon = 六角柱。三角形は使わない）。</summary>
+        /// <summary>3D のマスの形（Square = 互い違いの立方体、Hexagon = 六角柱）。</summary>
         public TileShape solidShape = TileShape.Hexagon;
 
-        /// <summary>3D の隣接の定義。</summary>
+        /// <summary>3D の隣接の定義（立方体で使う。ずらした六角柱はどれでも同じ）。</summary>
         public SolidNeighborMode solidNeighborMode = SolidNeighborMode.Face;
 
-        /// <summary>3D の層の数。</summary>
-        public int layers = 3;
+        public SizePreset size2D = SizePreset.Small;
+        public int customColumns2D = 15;
+        public int customRows2D = 15;
+        public float mineDensity2D = 0.15f;
 
-        public DifficultyLevel difficulty = DifficultyLevel.Beginner;
-        public int customColumns = 12;
-        public int customRows = 10;
-        public int customMines = 20;
+        public SizePreset size3D = SizePreset.Small;
+        public int customColumns3D = 8;
+        public int customRows3D = 8;
+        public int customLayers3D = 8;
+        public float mineDensity3D = 0.08f;
 
         // ---- 見た目（ゲームを作り直さずに反映できる） ----
 
@@ -107,6 +114,15 @@ namespace Mine3D.Game
         /// <summary>現在のモードで使うマスの形。</summary>
         public TileShape ActiveShape => Is3D ? solidShape : shape;
 
+        /// <summary>現在のモードの大きさの選択。</summary>
+        public SizePreset ActiveSize => Is3D ? size3D : size2D;
+
+        /// <summary>現在のモードの地雷の割合。</summary>
+        public float ActiveMineDensity => Is3D ? mineDensity3D : mineDensity2D;
+
+        /// <summary>2D の隣接の定義。正方形は頂点も含む 8 近傍、正六角形は 6 近傍（どちらの定義でも同じ）。</summary>
+        public NeighborMode PlanarNeighborMode => NeighborMode.EdgeOrVertex;
+
         /// <summary>現在の設定から盤面の大きさと地雷数を決める（範囲外の値もここで補正する）。</summary>
         public BoardSize Resolve()
         {
@@ -114,30 +130,60 @@ namespace Mine3D.Game
 
             int columns;
             int rows;
-            int layerCount = Is3D ? layers : 1;
-            int mines;
-
-            if (difficulty == DifficultyLevel.Custom)
+            int layers;
+            if (Is3D)
             {
-                columns = Mathf.Clamp(customColumns, MinColumns, MaxColumns);
-                rows = Mathf.Clamp(customRows, MinRows, MaxRows);
-                mines = customMines;
+                if (size3D == SizePreset.Custom)
+                {
+                    columns = customColumns3D;
+                    rows = customRows3D;
+                    layers = customLayers3D;
+                }
+                else
+                {
+                    columns = rows = layers = PresetSizes3D[(int)size3D];
+                }
             }
             else
             {
-                GetPresetSize(dimension, ActiveShape, difficulty, out columns, out rows);
-                float density = (Is3D ? Densities3D : Densities2D)[(int)difficulty];
-                mines = Mathf.RoundToInt(columns * rows * layerCount * density);
+                layers = 1;
+                if (size2D == SizePreset.Custom)
+                {
+                    columns = customColumns2D;
+                    rows = customRows2D;
+                }
+                else
+                {
+                    columns = rows = PresetSizes2D[(int)size2D];
+                }
             }
 
-            mines = Mathf.Clamp(mines, 1, columns * rows * layerCount - 1);
-            return new BoardSize(columns, rows, layerCount, mines);
+            int cells = columns * rows * layers;
+            int mines = Mathf.Clamp(Mathf.RoundToInt(cells * ActiveMineDensity), 1, cells - 1);
+            return new BoardSize(columns, rows, layers, mines);
+        }
+
+        /// <summary>プリセットの大きさの表示用の文字列（例: "10x10"、"6x6x6"）。</summary>
+        public string DescribePreset(SizePreset preset)
+        {
+            if (preset == SizePreset.Custom) return "Custom";
+            int n = (Is3D ? PresetSizes3D : PresetSizes2D)[(int)preset];
+            return Is3D ? $"{n}x{n}x{n}" : $"{n}x{n}";
         }
 
         private void Normalize()
         {
-            if (solidShape == TileShape.Triangle) solidShape = TileShape.Hexagon;
-            layers = Mathf.Clamp(layers, 1, 10);
+            // 2D の三角形は廃止したので、古い保存データは正方形に読み替える。3D は立方体か六角柱のみ
+            if (shape != TileShape.Square && shape != TileShape.Hexagon) shape = TileShape.Square;
+            if (solidShape != TileShape.Square && solidShape != TileShape.Hexagon) solidShape = TileShape.Hexagon;
+
+            customColumns2D = Mathf.Clamp(customColumns2D, Min2D, Max2D);
+            customRows2D = Mathf.Clamp(customRows2D, Min2D, Max2D);
+            customColumns3D = Mathf.Clamp(customColumns3D, Min3D, Max3D);
+            customRows3D = Mathf.Clamp(customRows3D, Min3D, Max3D);
+            customLayers3D = Mathf.Clamp(customLayers3D, Min3D, Max3D);
+            mineDensity2D = Mathf.Clamp(mineDensity2D, MinMineDensity, MaxMineDensity);
+            mineDensity3D = Mathf.Clamp(mineDensity3D, MinMineDensity, MaxMineDensity);
             thickness = Mathf.Clamp(thickness, MinThickness, MaxThickness);
             layerGap = Mathf.Clamp(layerGap, 0f, MaxLayerGap);
             viewTilt = Mathf.Clamp(viewTilt, 0f, MaxViewTilt);
@@ -153,79 +199,27 @@ namespace Mine3D.Game
             var b = other.Resolve();
             if (dimension != other.dimension || ActiveShape != other.ActiveShape) return false;
             if (a.Columns != b.Columns || a.Rows != b.Rows || a.Layers != b.Layers || a.Mines != b.Mines) return false;
-            return Is3D
-                ? GetSolidNeighborModeKey() == other.GetSolidNeighborModeKey()
-                : GetPlanarNeighborModeKey() == other.GetPlanarNeighborModeKey();
+            return !Is3D || GetActiveNeighborCount() == other.GetActiveNeighborCount();
         }
 
-        // 六角形は辺・頂点のどちらでも同じ近傍になるので、比較のときは区別しない
-        private NeighborMode GetPlanarNeighborModeKey() =>
-            shape == TileShape.Hexagon ? NeighborMode.EdgeOnly : neighborMode;
-
-        // 3D の形はどれも頂点だけで接するマスがなく、「面か辺」と「すべて」が同じ近傍になるので、比較のときは区別しない
-        private SolidNeighborMode GetSolidNeighborModeKey() =>
-            solidNeighborMode == SolidNeighborMode.FaceEdgeOrVertex ? SolidNeighborMode.FaceOrEdge : solidNeighborMode;
+        /// <summary>2D で、内側のセルが持つ近傍の数。</summary>
+        public static int GetNeighborCount(TileShape shape) => shape == TileShape.Hexagon ? 6 : 8;
 
         /// <summary>
-        /// 難易度ごとの盤面の大きさ（1 層あたり）。2D は形ごとに、セル数が正方形版とほぼ同じで、
-        /// 盤面全体の縦横比も近くなるように選んでいる。3D は 3 層ぶんで百〜三百マス程度になる大きさ。
-        /// </summary>
-        public static void GetPresetSize(BoardDimension dimension, TileShape shape, DifficultyLevel level, out int columns, out int rows)
-        {
-            if (dimension == BoardDimension.Layered3D)
-            {
-                if (level == DifficultyLevel.Beginner) { columns = 6; rows = 6; }
-                else if (level == DifficultyLevel.Intermediate) { columns = 8; rows = 8; }
-                else { columns = 11; rows = 10; }
-                return;
-            }
-
-            switch (shape)
-            {
-                case TileShape.Triangle:
-                    // 三角形は横に半マスずつ重なるので、列を多めにする
-                    if (level == DifficultyLevel.Beginner) { columns = 13; rows = 7; }
-                    else if (level == DifficultyLevel.Intermediate) { columns = 23; rows = 12; }
-                    else { columns = 37; rows = 13; }
-                    break;
-                case TileShape.Hexagon:
-                    if (level == DifficultyLevel.Beginner) { columns = 9; rows = 9; }
-                    else if (level == DifficultyLevel.Intermediate) { columns = 16; rows = 16; }
-                    else { columns = 26; rows = 18; }
-                    break;
-                default:
-                    if (level == DifficultyLevel.Beginner) { columns = 9; rows = 9; }
-                    else if (level == DifficultyLevel.Intermediate) { columns = 16; rows = 16; }
-                    else { columns = 30; rows = 16; }
-                    break;
-            }
-        }
-
-        /// <summary>2D で、形と隣接定義の組み合わせから内側のセルが持つ近傍の数。</summary>
-        public static int GetNeighborCount(TileShape shape, NeighborMode mode)
-        {
-            switch (shape)
-            {
-                case TileShape.Triangle: return mode == NeighborMode.EdgeOnly ? 3 : 12;
-                case TileShape.Hexagon: return 6;
-                default: return mode == NeighborMode.EdgeOnly ? 4 : 8;
-            }
-        }
-
-        /// <summary>
-        /// 3D で、形と隣接定義の組み合わせから内側のセル（中間の層）が持つ近傍の数。
-        /// 立方体は互い違いに並べ、層ごとに半マス横にずらす（層内 6 ＋ 上下の層それぞれ 面 3・辺 2）。
-        /// どちらの形も頂点だけで接するマスがないので、「頂点も含む」は「辺も含む」と同じになる。
+        /// 3D で、内側のセル（中間の層）が持つ近傍の数。どちらの形も層ごとに半マス横にずらして積むので、
+        /// 頂点だけで接するマスはない。
+        /// - 互い違いの立方体: 層内 6 ＋ 上下の層それぞれ 面 3・辺 2 → 面のみ 12、辺も含めて 16
+        /// - 六角柱: 層内 6 ＋ 上下の層それぞれ 面 4 → どの定義でも 14
         /// </summary>
         public static int GetSolidNeighborCount(TileShape shape, SolidNeighborMode mode)
         {
-            if (shape == TileShape.Hexagon) return mode == SolidNeighborMode.Face ? 8 : 20;
+            if (shape == TileShape.Hexagon) return 14;
             return mode == SolidNeighborMode.Face ? 12 : 16;
         }
 
         /// <summary>現在の設定で、内側のセルが持つ近傍の数。</summary>
         public int GetActiveNeighborCount() =>
-            Is3D ? GetSolidNeighborCount(solidShape, solidNeighborMode) : GetNeighborCount(shape, neighborMode);
+            Is3D ? GetSolidNeighborCount(solidShape, solidNeighborMode) : GetNeighborCount(shape);
 
         public GameSettings Clone() => (GameSettings)MemberwiseClone();
 

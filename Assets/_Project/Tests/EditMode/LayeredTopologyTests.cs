@@ -228,5 +228,68 @@ namespace Mine3D.Core.Tests
             var square = new[] { new LatticePoint(0, 0), new LatticePoint(2, 0), new LatticePoint(2, 2), new LatticePoint(0, 2) };
             Assert.AreEqual(9, LayeredTopology.LatticePointsInPolygon(square).Count);
         }
+
+        // ---- ずらした六角柱（層ごとに半マス横にずらす） ----
+
+        private static LayeredTopology CreateShiftedHex(SolidNeighborMode mode, int columns = 8, int rows = 8, int layers = 3)
+        {
+            var tilings = new Tiling[layers];
+            for (int layer = 0; layer < layers; layer++)
+            {
+                tilings[layer] = Tiling.Create(TileShape.Hexagon, columns, rows, layer % 2);
+            }
+            return new LayeredTopology(tilings, mode);
+        }
+
+        // 中間の層: 層内 6 ＋ 上下の層それぞれ 4（すべて面の一部が重なる）。辺・頂点だけで接するマスはない
+        [TestCase(SolidNeighborMode.Face)]
+        [TestCase(SolidNeighborMode.FaceOrEdge)]
+        [TestCase(SolidNeighborMode.FaceEdgeOrVertex)]
+        public void ShiftedHex_MiddleLayer_HasFourteenFaceNeighbors(SolidNeighborMode mode)
+        {
+            var topology = CreateShiftedHex(mode);
+            Assert.AreEqual(14, topology.GetNeighbors(topology.ToIndex(4 + 4 * 8, 1)).Count);
+            Assert.AreEqual(14, topology.GetNeighbors(topology.ToIndex(4 + 5 * 8, 1)).Count);
+        }
+
+        [Test]
+        public void ShiftedHex_OuterLayer_HasTenNeighbors()
+        {
+            var topology = CreateShiftedHex(SolidNeighborMode.Face);
+            Assert.AreEqual(10, topology.GetNeighbors(topology.ToIndex(4 + 4 * 8, 0)).Count);
+        }
+
+        [Test]
+        public void ShiftedHex_OtherLayers_FourNeighborsInThreeRows()
+        {
+            var topology = CreateShiftedHex(SolidNeighborMode.Face);
+            int index = topology.ToIndex(4 + 4 * 8, 1);
+            foreach (int layer in new[] { 0, 2 })
+            {
+                var others = topology.GetNeighbors(index).Where(n => topology.GetLayer(n) == layer).ToList();
+                Assert.AreEqual(4, others.Count, $"layer={layer}");
+                // 同じ行で 2 つ、上下の行で 1 つずつ
+                Assert.AreEqual(2, others.Count(n => topology.GetPlanarIndex(n) / 8 == 4), $"layer={layer}");
+                Assert.AreEqual(1, others.Count(n => topology.GetPlanarIndex(n) / 8 == 3), $"layer={layer}");
+                Assert.AreEqual(1, others.Count(n => topology.GetPlanarIndex(n) / 8 == 5), $"layer={layer}");
+            }
+        }
+
+        [Test]
+        public void ShiftedHex_AreSymmetricAndPlayable()
+        {
+            var topology = CreateShiftedHex(SolidNeighborMode.Face, 6, 6, 4);
+            for (int i = 0; i < topology.CellCount; i++)
+            {
+                foreach (int n in topology.GetNeighbors(i))
+                {
+                    CollectionAssert.Contains(topology.GetNeighbors(n), i);
+                }
+            }
+
+            var board = new MinesweeperBoard(topology, 15, 5);
+            board.Reveal(50);
+            Assert.AreNotEqual(GameStatus.Lost, board.Status);
+        }
     }
 }

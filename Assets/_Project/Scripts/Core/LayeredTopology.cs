@@ -6,14 +6,14 @@ namespace Mine3D.Core
     /// <summary>3D（多面体のセル）での「隣のマス」の定義。</summary>
     public enum SolidNeighborMode
     {
-        /// <summary>面（の一部）を共有するセルだけ（互い違いの立方体 12、六角柱 8）。</summary>
+        /// <summary>面（の一部）を共有するセルだけ（中間の層で、互い違いの立方体 12、ずらした六角柱 14）。</summary>
         Face,
 
-        /// <summary>面か辺を共有するセル（互い違いの立方体 16、六角柱 20）。</summary>
+        /// <summary>面か辺を共有するセル（互い違いの立方体 16、ずらした六角柱 14）。</summary>
         FaceOrEdge,
 
         /// <summary>
-        /// 頂点を 1 つでも共有するセル。互い違いの立方体・六角柱とも頂点だけで接するマスがないので、
+        /// 頂点を 1 つでも共有するセル。層ごとに半マスずらした立方体・六角柱は頂点だけで接するマスがないので、
         /// FaceOrEdge と同じになる（真四角に積んだ立方体なら 26）。
         /// </summary>
         FaceEdgeOrVertex,
@@ -27,12 +27,16 @@ namespace Mine3D.Core
     /// セルを「平面の多角形の内部と周上にある格子点 × 層の境界（下面・上面）」の整数座標の集合で表し、
     /// 共有する点の並び方から接し方（面・辺・頂点）を判定する。
     /// 周上だけでなく内部の格子点も使うので、上下の層が半マスずれて「面の一部どうし」が重なる場合も、
-    /// 重なりの部分の点を共有して面と判定できる（格子の細かさは、重なりの角が格子点に乗るように各 Tiling で選んでいる）。
+    /// 重なりの部分の点を共有して面と判定できる。重なりが細い菱形になる場合（ずらした六角柱の上下）も
+    /// 取りこぼさないよう、Tiling の格子を 2 倍に細かくしてから点を拾う。
     ///
     /// インデックスは「平面内のインデックス + 層 × 1 層のセル数」。層 0 が最も手前（カメラ側）の層。
     /// </summary>
     public sealed class LayeredTopology : IBoardTopology
     {
+        // 接し方を判定するときに格子を何倍に細かくするか
+        private const int Refinement = 2;
+
         private readonly Tiling[] _layerTilings;
         private readonly int[][] _neighbors;
 
@@ -106,7 +110,13 @@ namespace Mine3D.Core
         private IEnumerable<(int X, int Y, int Z)> GetVertices(int index)
         {
             int layer = GetLayer(index);
-            foreach (var p in LatticePointsInPolygon(_layerTilings[layer].GetVertices(GetPlanarIndex(index))))
+            var polygon = _layerTilings[layer].GetVertices(GetPlanarIndex(index));
+            var refined = new LatticePoint[polygon.Count];
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                refined[i] = new LatticePoint(polygon[i].X * Refinement, polygon[i].Y * Refinement);
+            }
+            foreach (var p in LatticePointsInPolygon(refined))
             {
                 yield return (p.X, p.Y, layer);
                 yield return (p.X, p.Y, layer + 1);

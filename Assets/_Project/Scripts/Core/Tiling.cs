@@ -12,7 +12,10 @@ namespace Mine3D.Core
         /// <summary>正三角形（上向き・下向きが交互に並ぶ）。</summary>
         Triangle,
 
-        /// <summary>正六角形（頂点が上を向く向き。奇数行を半マス右にずらす）。</summary>
+        /// <summary>
+        /// 正六角形（頂点が上を向く向き。奇数行を半マス右にずらす）。
+        /// 3D の六角柱では、層ごとに半マス横にずらして積む。
+        /// </summary>
         Hexagon,
 
         /// <summary>
@@ -98,7 +101,7 @@ namespace Mine3D.Core
         /// <param name="columns">列数。</param>
         /// <param name="rows">行数。</param>
         /// <param name="phase">
-        /// 互い違いの正方形で、全体を半マス右にずらすか（0: ずらさない、1: ずらす）。
+        /// 全体を半マス右にずらすか（0: ずらさない、1: ずらす）。互い違いの正方形と正六角形で使う。
         /// 3D で層ごとに 0 と 1 を交互に使うと、上下の層が半マスずつ横にずれ、頂点だけで接するマスがなくなる。
         /// ほかの形では無視する。
         /// </param>
@@ -111,7 +114,7 @@ namespace Mine3D.Core
             {
                 case TileShape.Square: return CreateSquare(columns, rows);
                 case TileShape.Triangle: return CreateTriangle(columns, rows);
-                case TileShape.Hexagon: return CreateHexagon(columns, rows);
+                case TileShape.Hexagon: return CreateHexagon(columns, rows, phase);
                 case TileShape.StaggeredSquare: return CreateStaggeredSquare(columns, rows, phase);
                 default: throw new ArgumentOutOfRangeException(nameof(shape));
             }
@@ -194,15 +197,16 @@ namespace Mine3D.Core
         }
 
         // 正六角形（頂点が上）: x は幅の半分（√3/2）、y は辺の半分（1/2）を 1 単位とする。
-        // 奇数行は半マス右にずらす。中心は (2c + 1 + 行の奇偶, 3r + 2)。
-        private static Tiling CreateHexagon(int columns, int rows)
+        // 奇数行は半マス右にずらす。中心は (2c + 1 + 行の奇偶 + phase, 3r + 2)。
+        private static Tiling CreateHexagon(int columns, int rows, int phase)
         {
+            int offsetX = ((phase % 2) + 2) % 2;
             var cells = new LatticePoint[columns * rows][];
             for (int r = 0; r < rows; r++)
             {
                 for (int c = 0; c < columns; c++)
                 {
-                    int cx = 2 * c + 1 + (r % 2);
+                    int cx = 2 * c + 1 + (r % 2) + offsetX;
                     int cy = 3 * r + 2;
                     cells[c + r * columns] = new[]
                     {
