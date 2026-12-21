@@ -1,0 +1,178 @@
+using System;
+using System.Collections.Generic;
+
+namespace Mine3D.Core
+{
+    /// <summary>平面を敷き詰めるセルの形。</summary>
+    public enum TileShape
+    {
+        /// <summary>正方形。</summary>
+        Square,
+
+        /// <summary>正三角形（上向き・下向きが交互に並ぶ）。</summary>
+        Triangle,
+
+        /// <summary>正六角形（頂点が上を向く向き。奇数行を半マス右にずらす）。</summary>
+        Hexagon,
+    }
+
+    /// <summary>
+    /// 格子点（整数座標）。y は下向きに増える。
+    /// 頂点を整数で表すことで、「2 つのセルが同じ頂点を持つか」を誤差なく判定できる。
+    /// 実際の長さへの換算は <see cref="Tiling.UnitX"/> / <see cref="Tiling.UnitY"/> で行う。
+    /// </summary>
+    public readonly struct LatticePoint : IEquatable<LatticePoint>
+    {
+        public LatticePoint(int x, int y)
+        {
+            X = x;
+            Y = y;
+        }
+
+        public int X { get; }
+        public int Y { get; }
+
+        public bool Equals(LatticePoint other) => X == other.X && Y == other.Y;
+        public override bool Equals(object obj) => obj is LatticePoint other && Equals(other);
+        public override int GetHashCode() => unchecked(X * 397 ^ Y);
+        public override string ToString() => $"({X}, {Y})";
+    }
+
+    /// <summary>
+    /// 多角形セルによる平面の敷き詰め。各セルの頂点（格子点）を持ち、
+    /// 隣接関係（<see cref="TilingTopology"/>）と表示用の形状の両方の元になる。
+    /// セルのインデックスは「列が速く変化する」順（index = column + row * Columns）。
+    /// </summary>
+    public sealed class Tiling
+    {
+        private readonly LatticePoint[][] _cells;
+
+        private Tiling(TileShape shape, int columns, int rows, double unitX, double unitY, LatticePoint[][] cells)
+        {
+            Shape = shape;
+            Columns = columns;
+            Rows = rows;
+            UnitX = unitX;
+            UnitY = unitY;
+            _cells = cells;
+        }
+
+        /// <summary>セルの形。</summary>
+        public TileShape Shape { get; }
+
+        /// <summary>列数。</summary>
+        public int Columns { get; }
+
+        /// <summary>行数。</summary>
+        public int Rows { get; }
+
+        /// <summary>セルの総数。</summary>
+        public int CellCount => _cells.Length;
+
+        /// <summary>格子の x 方向 1 単位の長さ（辺の長さ 1 のとき）。</summary>
+        public double UnitX { get; }
+
+        /// <summary>格子の y 方向 1 単位の長さ（辺の長さ 1 のとき）。</summary>
+        public double UnitY { get; }
+
+        /// <summary>セルの頂点（多角形の周に沿った順）。</summary>
+        public IReadOnlyList<LatticePoint> GetVertices(int index) => _cells[index];
+
+        /// <summary>セルの列番号。</summary>
+        public int GetColumn(int index) => index % Columns;
+
+        /// <summary>セルの行番号。</summary>
+        public int GetRow(int index) => index / Columns;
+
+        /// <summary>隣接の定義を指定して、盤面ロジック用のトポロジを作る。</summary>
+        public TilingTopology CreateTopology(NeighborMode mode) => new TilingTopology(this, mode);
+
+        /// <summary>形と大きさを指定して敷き詰めを作る。</summary>
+        public static Tiling Create(TileShape shape, int columns, int rows)
+        {
+            if (columns <= 0) throw new ArgumentOutOfRangeException(nameof(columns), "列数は 1 以上にしてください。");
+            if (rows <= 0) throw new ArgumentOutOfRangeException(nameof(rows), "行数は 1 以上にしてください。");
+
+            switch (shape)
+            {
+                case TileShape.Square: return CreateSquare(columns, rows);
+                case TileShape.Triangle: return CreateTriangle(columns, rows);
+                case TileShape.Hexagon: return CreateHexagon(columns, rows);
+                default: throw new ArgumentOutOfRangeException(nameof(shape));
+            }
+        }
+
+        // 正方形: 格子 1 単位 = 辺の長さ
+        private static Tiling CreateSquare(int columns, int rows)
+        {
+            var cells = new LatticePoint[columns * rows][];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    cells[c + r * columns] = new[]
+                    {
+                        new LatticePoint(c, r),
+                        new LatticePoint(c + 1, r),
+                        new LatticePoint(c + 1, r + 1),
+                        new LatticePoint(c, r + 1),
+                    };
+                }
+            }
+            return new Tiling(TileShape.Square, columns, rows, 1.0, 1.0, cells);
+        }
+
+        // 正三角形: x は辺の半分、y は三角形の高さを 1 単位とする。
+        // (c + r) が偶数なら上向き（頂点が上）、奇数なら下向き。
+        private static Tiling CreateTriangle(int columns, int rows)
+        {
+            var cells = new LatticePoint[columns * rows][];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    bool up = (c + r) % 2 == 0;
+                    cells[c + r * columns] = up
+                        ? new[]
+                        {
+                            new LatticePoint(c + 1, r),
+                            new LatticePoint(c + 2, r + 1),
+                            new LatticePoint(c, r + 1),
+                        }
+                        : new[]
+                        {
+                            new LatticePoint(c, r),
+                            new LatticePoint(c + 2, r),
+                            new LatticePoint(c + 1, r + 1),
+                        };
+                }
+            }
+            return new Tiling(TileShape.Triangle, columns, rows, 0.5, Math.Sqrt(3.0) / 2.0, cells);
+        }
+
+        // 正六角形（頂点が上）: x は幅の半分（√3/2）、y は辺の半分（1/2）を 1 単位とする。
+        // 奇数行は半マス右にずらす。中心は (2c + 1 + 行の奇偶, 3r + 2)。
+        private static Tiling CreateHexagon(int columns, int rows)
+        {
+            var cells = new LatticePoint[columns * rows][];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    int cx = 2 * c + 1 + (r % 2);
+                    int cy = 3 * r + 2;
+                    cells[c + r * columns] = new[]
+                    {
+                        new LatticePoint(cx, cy - 2),
+                        new LatticePoint(cx + 1, cy - 1),
+                        new LatticePoint(cx + 1, cy + 1),
+                        new LatticePoint(cx, cy + 2),
+                        new LatticePoint(cx - 1, cy + 1),
+                        new LatticePoint(cx - 1, cy - 1),
+                    };
+                }
+            }
+            return new Tiling(TileShape.Hexagon, columns, rows, Math.Sqrt(3.0) / 2.0, 0.5, cells);
+        }
+    }
+}

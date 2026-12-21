@@ -1,7 +1,7 @@
 # UnityGame-Mine3D
 
 3D 空間で地雷の位置を推定する「3D マインスイーパ」を目指す Unity プロジェクト。
-現在は第 1 段階として、通常の 2D マインスイーパが遊べる状態。
+現在は第 1 段階として、2D マインスイーパ（正方形・正三角形・正六角形のマス）が遊べる状態。
 
 ## 開発環境
 
@@ -17,7 +17,7 @@
 ## 遊び方（2D 版）
 
 1. Unity でプロジェクトを開く。
-2. メニュー **Mine3D > Create Minesweeper 2D Scene** を実行（`Assets/_Project/Scenes/Minesweeper2D.unity` が作られて開く）。
+2. メニュー **Mine3D > Create Minesweeper 2D Scene** を実行（`Assets/_Project/Scenes/Minesweeper2D.unity` が作られて開く）。作成済みなら **Open Minesweeper 2D Scene** で開く。
 3. Play ボタンで開始。
 
 | 操作 | 内容 |
@@ -26,15 +26,32 @@
 | 右クリック | 旗の付け外し |
 | 中クリック | 周囲をまとめて開く |
 | R キー | やり直し |
-| 画面上部のボタン | 難易度（Beginner 9×9/10、Intermediate 16×16/40、Expert 30×16/99） |
+| Esc キー / Config ボタン | Config メニューの開閉 |
 
-盤面サイズ・地雷数・乱数シードは、シーン内の `MinesweeperGame` オブジェクトの Inspector でも変更できる。
+### Config メニュー
+
+| 項目 | 選択肢 |
+|---|---|
+| Cell shape | Square（正方形）／ Triangle（正三角形）／ Hexagon（正六角形） |
+| Neighbors | Edge only（辺を共有するマスのみ）／ Edge + Vertex（頂点を共有するマスも含む） |
+| Difficulty | Beginner ／ Intermediate ／ Expert ／ Custom（列数・行数・地雷数を指定） |
+
+数字が数えるマスの数は、形と Neighbors の組み合わせで決まる。
+
+| 形 | Edge only | Edge + Vertex |
+|---|---|---|
+| 正方形 | 4 | 8（通常のマインスイーパ） |
+| 正三角形 | 3 | 12 |
+| 正六角形 | 6 | 6（頂点だけで接するマスがないため同じ） |
+
+難易度のプリセットは、形ごとにセル数と地雷の密度が正方形版（9×9/10、16×16/40、30×16/99）とほぼ同じになるようにしている。
+選んだ設定は保存され、次回の起動時にも使われる。乱数シードは、シーン内の `MinesweeperGame` の Inspector で指定できる。
 
 ## フォルダ構成
 
 ```
 Assets/_Project/
-  Scripts/Core/     … ゲームロジック（Unity 非依存。2D/3D 共通）
+  Scripts/Core/     … ゲームロジック（Unity 非依存。盤面の形・隣接関係・ルール）
   Scripts/Game/     … 表示・入力・HUD
   Scripts/Editor/   … シーン生成メニュー
   Tests/EditMode/   … Core のテスト
@@ -57,6 +74,6 @@ Unity Hub →「Add」→「Add project from disk」でクローンしたフォ�
 
 ## ロードマップ
 
-1. 2D マインスイーパ（現在）
+1. 2D マインスイーパ（正方形・正三角形・正六角形。現在）
 2. 3D 化（立方格子・26 近傍、カメラ操作、内部セルの見せ方）
 3. 3D ならではの遊び（断面表示、形状バリエーションなど）

@@ -5,20 +5,22 @@ using UnityEngine;
 namespace Mine3D.Game
 {
     /// <summary>
-    /// 盤面全体の見た目。2D 盤面のセルを XY 平面に並べ、MinesweeperBoard の状態に合わせて各セルの見た目を決める。
+    /// 盤面全体の見た目。敷き詰め（Tiling）の各セルを角柱として XY 平面に並べ、
+    /// MinesweeperBoard の状態に合わせて各セルの見た目を決める。
     /// （3D 化するときは、主にこのクラスの「並べ方」と「見せ方」を差し替える想定）
     /// </summary>
     public sealed class BoardView : MonoBehaviour
     {
-        [Header("レイアウト")]
-        [SerializeField, Tooltip("セル 1 マスの大きさ（ワールド単位）")]
-        private float cellSize = 1f;
+        [Header("レイアウト（辺の長さ。面積がおおよそそろうように調整）")]
+        [SerializeField] private float squareSide = 1f;
+        [SerializeField] private float triangleSide = 1.5f;
+        [SerializeField] private float hexagonSide = 0.62f;
 
-        [SerializeField, Tooltip("セル同士のすき間")]
+        [SerializeField, Tooltip("セル同士のすき間（ワールド単位）")]
         private float gap = 0.08f;
 
-        [SerializeField, Range(0.2f, 1f), Tooltip("数字の大きさ（セルに対する比率）")]
-        private float labelScale = 0.6f;
+        [SerializeField, Range(0.5f, 2f), Tooltip("数字の大きさ（セルの内接円に対する比率）")]
+        private float labelRatio = 1.2f;
 
         [Header("色")]
         [SerializeField] private Color hiddenColor = new Color(0.45f, 0.53f, 0.66f);
@@ -29,8 +31,8 @@ namespace Mine3D.Game
         [SerializeField] private Color explodedColor = new Color(0.90f, 0.20f, 0.20f);
         [SerializeField] private Color mineColor = new Color(0.72f, 0.45f, 0.45f);
 
-        private const float HiddenHeight = 0.6f;
-        private const float RevealedHeight = 0.12f;
+        private const float HiddenHeight = 0.5f;
+        private const float RevealedHeight = 0.1f;
         private const string FlagText = "F";
         private const string MineText = "●";
         private const string WrongFlagText = "×";
@@ -50,6 +52,7 @@ namespace Mine3D.Game
         };
 
         private readonly List<CellView> _cells = new List<CellView>();
+        private readonly Dictionary<string, Mesh> _meshes = new Dictionary<string, Mesh>();
         private Material _bodyMaterial;
         private Font _font;
         private MinesweeperBoard _board;
@@ -62,7 +65,7 @@ namespace Mine3D.Game
         public Vector2 Size { get; private set; }
 
         /// <summary>現在表示している盤面に合わせてセルを作り直す。</summary>
-        public void Build(MinesweeperBoard board, GridTopology grid)
+        public void Build(MinesweeperBoard board, Tiling tiling)
         {
             EnsureResources();
             Clear();
@@ -70,24 +73,48 @@ namespace Mine3D.Game
             _board = board;
             _hoverIndex = -1;
 
-            int width = grid.GetSize(0);
-            int height = grid.GetSize(1);
-            Size = new Vector2(width * cellSize, height * cellSize);
+            float side = GetSideLength(tiling.Shape);
+            float unitX = (float)tiling.UnitX * side;
+            float unitY = (float)tiling.UnitY * side;
 
-            for (int i = 0; i < grid.CellCount; i++)
+            // 各セルの頂点をワールド座標（格子の y は下向きなので反転）に変換し、全体の範囲を求める
+            var polygons = new Vector2[tiling.CellCount][];
+            var min = new Vector2(float.MaxValue, float.MaxValue);
+            var max = new Vector2(float.MinValue, float.MinValue);
+            for (int i = 0; i < tiling.CellCount; i++)
             {
-                var coord = grid.ToCoordinates(i);
-                // (0,0) が左上になるよう、y は下向きに並べる
-                var local = new Vector3(
-                    (coord[0] - (width - 1) * 0.5f) * cellSize,
-                    ((height - 1) * 0.5f - coord[1]) * cellSize,
-                    0f);
+                var lattice = tiling.GetVertices(i);
+                var polygon = new Vector2[lattice.Count];
+                for (int v = 0; v < lattice.Count; v++)
+                {
+                    polygon[v] = new Vector2(lattice[v].X * unitX, -lattice[v].Y * unitY);
+                    min = Vector2.Min(min, polygon[v]);
+                    max = Vector2.Max(max, polygon[v]);
+                }
+                polygons[i] = polygon;
+            }
+            Size = max - min;
+            var boardCenter = (min + max) * 0.5f;
 
-                var cellObject = new GameObject($"Cell_{coord[0]}_{coord[1]}");
+            for (int i = 0; i < tiling.CellCount; i++)
+            {
+                var polygon = polygons[i];
+                var center = Vector2.zero;
+                foreach (var p in polygon) center += p;
+                center /= polygon.Length;
+
+                // すき間の分だけ中心に向かって縮めた、中心基準の多角形
+                float innerRadius = PrismMeshBuilder.InnerRadius(polygon, center);
+                float shrink = Mathf.Max(0.5f, 1f - gap * 0.5f / innerRadius);
+                var local = new Vector2[polygon.Length];
+                for (int v = 0; v < polygon.Length; v++) local[v] = (polygon[v] - center) * shrink;
+
+                var cellObject = new GameObject($"Cell_{tiling.GetColumn(i)}_{tiling.GetRow(i)}");
                 cellObject.transform.SetParent(transform, false);
-                cellObject.transform.localPosition = local;
+                cellObject.transform.localPosition = center - boardCenter;
                 var cell = cellObject.AddComponent<CellView>();
-                cell.Initialize(i, cellSize, gap, _bodyMaterial, _font, labelScale);
+                cell.Initialize(i, GetMesh(local), _bodyMaterial, _font,
+                    innerRadius * labelRatio, innerRadius * 2f);
                 _cells.Add(cell);
             }
 
@@ -185,6 +212,37 @@ namespace Mine3D.Game
                 if (cell != null) Destroy(cell.gameObject);
             }
             _cells.Clear();
+
+            foreach (var mesh in _meshes.Values)
+            {
+                if (mesh != null) Destroy(mesh);
+            }
+            _meshes.Clear();
+        }
+
+        private float GetSideLength(TileShape shape)
+        {
+            switch (shape)
+            {
+                case TileShape.Triangle: return triangleSide;
+                case TileShape.Hexagon: return hexagonSide;
+                default: return squareSide;
+            }
+        }
+
+        // 同じ形（三角形なら上向き・下向き）のセルは同じメッシュを共有する
+        private Mesh GetMesh(Vector2[] localPolygon)
+        {
+            var key = new System.Text.StringBuilder();
+            foreach (var p in localPolygon) key.Append(p.x.ToString("F3")).Append(',').Append(p.y.ToString("F3")).Append(';');
+            string k = key.ToString();
+
+            if (!_meshes.TryGetValue(k, out var mesh))
+            {
+                mesh = PrismMeshBuilder.Build(localPolygon, $"CellPrism_{localPolygon.Length}_{_meshes.Count}");
+                _meshes.Add(k, mesh);
+            }
+            return mesh;
         }
 
         private void EnsureResources()
@@ -205,6 +263,7 @@ namespace Mine3D.Game
 
         private void OnDestroy()
         {
+            Clear();
             if (_bodyMaterial != null) Destroy(_bodyMaterial);
         }
     }

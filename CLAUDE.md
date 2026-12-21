@@ -5,7 +5,7 @@ Claude Code がこのリポジトリで作業するときのルールと前提�
 ## プロジェクト概要
 
 - 3D 空間で地雷の位置を推定する「3D マインスイーパ」を作るのが最終目標。
-- 現在は第 1 段階として、通常の 2D マインスイーパを Unity で動かしている。
+- 現在は第 1 段階として、2D マインスイーパ（正方形・正三角形・正六角形のマス）を Unity で動かしている。
 - Unity 6000.7.1f1 / URP（Universal 3D テンプレート）/ 入力は Input System（旧 Input Manager は無効）。
 
 ## フォルダ構成
@@ -25,7 +25,11 @@ DotnetTests/                     … Unity を起動せずに Core のテスト�
 ## 設計の原則
 
 - **Core は Unity に依存させない。** `Mine3D.Core.asmdef` は `noEngineReferences: true`。`UnityEngine` を使うコードは `Game` 側に書く。
-- 盤面の形は `IBoardTopology` で抽象化している。`GridTopology` は N 次元対応なので、3D 化はロジック側ではほぼ `new GridTopology(x, y, z)` に変えるだけで済む。3D 化の作業の中心は `Game` 側（並べ方・カメラ・断面表示などの見せ方・入力）。
+- 盤面の形は `IBoardTopology`（セル数と隣接関係だけ）で抽象化している。ルール（`MinesweeperBoard`）は形を知らない。
+  - `Tiling` + `TilingTopology`: 2D の多角形タイリング（正方形・正三角形・正六角形）。頂点を整数の格子点で持ち、共有する頂点の数から隣接を求める（2 個以上＝辺を共有、1 個＝頂点だけを共有）。`NeighborMode` で「辺のみ／頂点も含む」を切り替える。新しい形を足すときは `Tiling` に頂点の作り方を追加するだけでよい。
+  - `GridTopology`: N 次元の直交格子（ムーア近傍）。3D の立方格子に使える。
+  - 3D 化の作業の中心は `Game` 側（並べ方・カメラ・断面表示などの見せ方・入力）。
+- 表示側は `Tiling` の頂点から角柱メッシュ（`PrismMeshBuilder`）を作ってセルを描く。ゲーム設定（形・隣接・難易度）は `GameSettings` にまとめ、Config メニューで切り替えて PlayerPrefs に保存する。
 - `MinesweeperBoard` は状態が変わったセルの一覧を返す。表示側はそれを受けて必要なセルだけ更新する。
 
 ## 検証の手順
