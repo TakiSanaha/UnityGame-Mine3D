@@ -881,7 +881,7 @@ PlayerSettings:
   webWasm2023: 1
   webEnableSubmoduleStrippingCompatibility: 0
   scriptingDefineSymbols:
-    Standalone: SENTIS_ANALYTICS_ENABLED
+    Standalone: SENTIS_ANALYTICS_ENABLED;APP_UI_EDITOR_ONLY
   additionalCompilerArguments: {}
   platformArchitecture: {}
   scriptingBackend:
@@ -986,7 +986,7 @@ PlayerSettings:
   cloudProjectId: 215e9a9d-b296-42b1-b7c3-544565b4b85f
   framebufferDepthMemorylessMode: 0
   qualitySettingsNames: []
-  projectName: Mine3D
+  projectName: Mine3D_tmp
   organizationId: vivabeavers
   cloudEnabled: 0
   legacyClampBlendShapeWeights: 0

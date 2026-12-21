@@ -1,0 +1,17 @@
+{
+    "name": "Mine3D.Game",
+    "rootNamespace": "Mine3D.Game",
+    "references": [
+        "Mine3D.Core",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
