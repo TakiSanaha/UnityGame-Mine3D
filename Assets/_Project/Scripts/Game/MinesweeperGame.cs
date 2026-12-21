@@ -140,7 +140,7 @@ namespace Mine3D.Game
             IBoardTopology topology;
             if (_settings.Is3D)
             {
-                // 立方体は互い違い（レンガ積み）に並べ、層ごとにずらす列を入れ替える
+                // 立方体は互い違い（レンガ積み）に並べ、層ごとに半マス横にずらす
                 var shape = _settings.solidShape == TileShape.Square ? TileShape.StaggeredSquare : _settings.solidShape;
                 layerTilings = new Tiling[_size.Layers];
                 for (int layer = 0; layer < _size.Layers; layer++)
@@ -693,8 +693,8 @@ namespace Mine3D.Game
                 };
                 neighborChoice = GUILayout.Toolbar((int)_draft.solidNeighborMode, neighborLabels, GUILayout.Height(30));
                 GUILayout.Label(shapeForLabels == TileShape.Hexagon
-                    ? "Hex prisms: '+ Vertex' is the same as '+ Edge'. Counts are for the middle layer."
-                    : "Cubes are staggered by half a cell (6 neighbors in a layer, no corner-only contact); the offset alternates between layers.", _noteStyle);
+                    ? "No cells touch only at a corner, so '+ Vertex' = '+ Edge'. Counts are for the middle layer."
+                    : "Cubes: columns staggered by half a cell, and each layer shifted sideways by half a cell. No corner-only contact ('+ Vertex' = '+ Edge').", _noteStyle);
             }
             else
             {

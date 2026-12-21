@@ -162,11 +162,9 @@ namespace Mine3D.Game
         private NeighborMode GetPlanarNeighborModeKey() =>
             shape == TileShape.Hexagon ? NeighborMode.EdgeOnly : neighborMode;
 
-        // 六角柱は「面か辺」と「すべて」が同じ近傍になるので、比較のときは区別しない
+        // 3D の形はどれも頂点だけで接するマスがなく、「面か辺」と「すべて」が同じ近傍になるので、比較のときは区別しない
         private SolidNeighborMode GetSolidNeighborModeKey() =>
-            solidShape == TileShape.Hexagon && solidNeighborMode == SolidNeighborMode.FaceEdgeOrVertex
-                ? SolidNeighborMode.FaceOrEdge
-                : solidNeighborMode;
+            solidNeighborMode == SolidNeighborMode.FaceEdgeOrVertex ? SolidNeighborMode.FaceOrEdge : solidNeighborMode;
 
         /// <summary>
         /// 難易度ごとの盤面の大きさ（1 層あたり）。2D は形ごとに、セル数が正方形版とほぼ同じで、
@@ -216,17 +214,13 @@ namespace Mine3D.Game
 
         /// <summary>
         /// 3D で、形と隣接定義の組み合わせから内側のセル（中間の層）が持つ近傍の数。
-        /// 立方体は互い違いに並べる（層内 6 ＋ 上下の層それぞれ 面 2・辺 2・頂点 4）。
+        /// 立方体は互い違いに並べ、層ごとに半マス横にずらす（層内 6 ＋ 上下の層それぞれ 面 3・辺 2）。
+        /// どちらの形も頂点だけで接するマスがないので、「頂点も含む」は「辺も含む」と同じになる。
         /// </summary>
         public static int GetSolidNeighborCount(TileShape shape, SolidNeighborMode mode)
         {
             if (shape == TileShape.Hexagon) return mode == SolidNeighborMode.Face ? 8 : 20;
-            switch (mode)
-            {
-                case SolidNeighborMode.Face: return 10;
-                case SolidNeighborMode.FaceOrEdge: return 14;
-                default: return 22;
-            }
+            return mode == SolidNeighborMode.Face ? 12 : 16;
         }
 
         /// <summary>現在の設定で、内側のセルが持つ近傍の数。</summary>

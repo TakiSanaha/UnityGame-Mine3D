@@ -123,7 +123,7 @@ namespace Mine3D.Core.Tests
             Assert.AreEqual(GameStatus.Won, board.Status);
         }
 
-        // ---- 互い違いの立方体（層内は 1 列おきに半マスずらし、層ごとにずらす列を入れ替える） ----
+        // ---- 互い違いの立方体（層内は 1 列おきに半マス縦にずらし、層ごとに半マス横にずらす） ----
 
         private static LayeredTopology CreateStaggered(SolidNeighborMode mode, int columns = 8, int rows = 8, int layers = 3)
         {
@@ -135,10 +135,10 @@ namespace Mine3D.Core.Tests
             return new LayeredTopology(tilings, mode);
         }
 
-        // 中間の層: 層内 6（面）＋ 上下の層それぞれ 面 2・辺 2・頂点 4
-        [TestCase(SolidNeighborMode.Face, 10)]
-        [TestCase(SolidNeighborMode.FaceOrEdge, 14)]
-        [TestCase(SolidNeighborMode.FaceEdgeOrVertex, 22)]
+        // 中間の層: 層内 6（面）＋ 上下の層それぞれ 面 3・辺 2。頂点だけで接するマスはない
+        [TestCase(SolidNeighborMode.Face, 12)]
+        [TestCase(SolidNeighborMode.FaceOrEdge, 16)]
+        [TestCase(SolidNeighborMode.FaceEdgeOrVertex, 16)]
         public void StaggeredCubes_MiddleLayer_NeighborCounts(SolidNeighborMode mode, int expected)
         {
             var topology = CreateStaggered(mode);
@@ -147,59 +147,68 @@ namespace Mine3D.Core.Tests
             Assert.AreEqual(expected, topology.GetNeighbors(topology.ToIndex(5 + 3 * 8, 1)).Count);
         }
 
-        [Test]
-        public void StaggeredCubes_WithinLayer_SixFaceNeighborsAndNoOthers()
+        // 一番手前・一番奥の層: 層内 6 ＋ 片側の層の 面 3・辺 2
+        [TestCase(SolidNeighborMode.Face, 9)]
+        [TestCase(SolidNeighborMode.FaceOrEdge, 11)]
+        [TestCase(SolidNeighborMode.FaceEdgeOrVertex, 11)]
+        public void StaggeredCubes_OuterLayer_NeighborCounts(SolidNeighborMode mode, int expected)
         {
-            var topology = CreateStaggered(SolidNeighborMode.FaceEdgeOrVertex);
-            int index = topology.ToIndex(4 + 3 * 8, 1);
-            var sameLayer = topology.GetNeighbors(index).Where(n => topology.GetLayer(n) == 1).ToList();
-            Assert.AreEqual(6, sameLayer.Count);
-
-            // 同じ層の隣はすべて面で接している（Face モードでも同じ 6 つ）
-            var face = CreateStaggered(SolidNeighborMode.Face);
-            CollectionAssert.AreEquivalent(sameLayer, face.GetNeighbors(index).Where(n => face.GetLayer(n) == 1));
+            var topology = CreateStaggered(mode);
+            Assert.AreEqual(expected, topology.GetNeighbors(topology.ToIndex(4 + 3 * 8, 0)).Count);
+            Assert.AreEqual(expected, topology.GetNeighbors(topology.ToIndex(5 + 3 * 8, 2)).Count);
         }
 
         [Test]
-        public void StaggeredCubes_FaceNeighborsInOtherLayers_AreTheTwoOverlappingCells()
+        public void StaggeredCubes_HaveNoVertexOnlyContactsAnywhere()
         {
-            var topology = CreateStaggered(SolidNeighborMode.Face);
-            int column = 4;
-            int index = topology.ToIndex(column + 3 * 8, 1);
-            foreach (int layer in new[] { 0, 2 })
+            var edge = CreateStaggered(SolidNeighborMode.FaceOrEdge, 6, 5);
+            var vertex = CreateStaggered(SolidNeighborMode.FaceEdgeOrVertex, 6, 5);
+            for (int i = 0; i < edge.CellCount; i++)
             {
-                var others = topology.GetNeighbors(index).Where(n => topology.GetLayer(n) == layer).ToList();
-                Assert.AreEqual(2, others.Count, $"layer={layer}");
-                // 真上・真下の層では、同じ列で半マスずれた 2 つのマスと面で接する
-                foreach (int n in others)
-                {
-                    Assert.AreEqual(column, topology.GetPlanarIndex(n) % 8);
-                }
+                CollectionAssert.AreEquivalent(edge.GetNeighbors(i), vertex.GetNeighbors(i));
             }
         }
 
         [Test]
-        public void StaggeredCubes_LayersAlternateTheShiftedColumns()
+        public void StaggeredCubes_WithinLayer_SixFaceNeighbors()
         {
-            var even = Tiling.Create(TileShape.StaggeredSquare, 4, 4, 0);
-            var odd = Tiling.Create(TileShape.StaggeredSquare, 4, 4, 1);
-            // 列 0 は phase 0 ではずれず、phase 1 では半マス下がる
-            Assert.AreEqual(0, even.GetVertices(0)[0].Y);
-            Assert.AreEqual(1, odd.GetVertices(0)[0].Y);
+            var topology = CreateStaggered(SolidNeighborMode.Face);
+            int index = topology.ToIndex(4 + 3 * 8, 1);
+            Assert.AreEqual(6, topology.GetNeighbors(index).Count(n => topology.GetLayer(n) == 1));
         }
 
         [Test]
-        public void StaggeredCubes_OuterLayer_NeighborCounts()
+        public void StaggeredCubes_FaceNeighborsInOtherLayers_ComeFromTwoAdjacentColumns()
         {
-            Assert.AreEqual(8, CreateStaggered(SolidNeighborMode.Face).GetNeighbors(4 + 3 * 8).Count);
-            Assert.AreEqual(10, CreateStaggered(SolidNeighborMode.FaceOrEdge).GetNeighbors(4 + 3 * 8).Count);
-            Assert.AreEqual(14, CreateStaggered(SolidNeighborMode.FaceEdgeOrVertex).GetNeighbors(4 + 3 * 8).Count);
+            var topology = CreateStaggered(SolidNeighborMode.Face);
+            int index = topology.ToIndex(4 + 3 * 8, 1);
+            foreach (int layer in new[] { 0, 2 })
+            {
+                var others = topology.GetNeighbors(index).Where(n => topology.GetLayer(n) == layer).ToList();
+                Assert.AreEqual(3, others.Count, $"layer={layer}");
+                // 半マス横にずれているので、上下の層では隣り合う 2 列にまたがって重なる
+                var columns = others.Select(n => topology.GetPlanarIndex(n) % 8).Distinct().OrderBy(c => c).ToList();
+                Assert.AreEqual(2, columns.Count, $"layer={layer}");
+                Assert.AreEqual(1, columns[1] - columns[0], $"layer={layer}");
+            }
+        }
+
+        [Test]
+        public void StaggeredCubes_LayersAreShiftedByHalfACell()
+        {
+            var even = Tiling.Create(TileShape.StaggeredSquare, 4, 4, 0);
+            var odd = Tiling.Create(TileShape.StaggeredSquare, 4, 4, 1);
+            // x は半マス単位。phase 1 の層は 1 単位（半マス）右にずれる
+            Assert.AreEqual(0, even.GetVertices(0)[0].X);
+            Assert.AreEqual(1, odd.GetVertices(0)[0].X);
+            // 縦のずれ（1 列おきに半マス）はどの層でも同じ
+            Assert.AreEqual(even.GetVertices(1)[0].Y, odd.GetVertices(1)[0].Y);
         }
 
         [Test]
         public void StaggeredCubes_AreSymmetricAndPlayable()
         {
-            var topology = CreateStaggered(SolidNeighborMode.FaceEdgeOrVertex, 6, 5);
+            var topology = CreateStaggered(SolidNeighborMode.FaceOrEdge, 6, 5);
             for (int i = 0; i < topology.CellCount; i++)
             {
                 foreach (int n in topology.GetNeighbors(i))
@@ -211,6 +220,13 @@ namespace Mine3D.Core.Tests
             var board = new MinesweeperBoard(CreateStaggered(SolidNeighborMode.Face), 15, 3);
             board.Reveal(40);
             Assert.AreNotEqual(GameStatus.Lost, board.Status);
+        }
+
+        [Test]
+        public void LatticePointsInPolygon_IncludesBoundaryAndInterior()
+        {
+            var square = new[] { new LatticePoint(0, 0), new LatticePoint(2, 0), new LatticePoint(2, 2), new LatticePoint(0, 2) };
+            Assert.AreEqual(9, LayeredTopology.LatticePointsInPolygon(square).Count);
         }
     }
 }

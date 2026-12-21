@@ -6,13 +6,16 @@ namespace Mine3D.Core
     /// <summary>3D（多面体のセル）での「隣のマス」の定義。</summary>
     public enum SolidNeighborMode
     {
-        /// <summary>面を共有するセルだけ（互い違いの立方体 10、六角柱 8）。</summary>
+        /// <summary>面（の一部）を共有するセルだけ（互い違いの立方体 12、六角柱 8）。</summary>
         Face,
 
-        /// <summary>面か辺を共有するセル（互い違いの立方体 14、六角柱 20）。</summary>
+        /// <summary>面か辺を共有するセル（互い違いの立方体 16、六角柱 20）。</summary>
         FaceOrEdge,
 
-        /// <summary>頂点を 1 つでも共有するセル（互い違いの立方体 22、六角柱 20）。</summary>
+        /// <summary>
+        /// 頂点を 1 つでも共有するセル。互い違いの立方体・六角柱とも頂点だけで接するマスがないので、
+        /// FaceOrEdge と同じになる（真四角に積んだ立方体なら 26）。
+        /// </summary>
         FaceEdgeOrVertex,
     }
 
@@ -21,8 +24,10 @@ namespace Mine3D.Core
     /// 各セルは多角形を 1 層分の高さだけ押し出した角柱（正方形なら立方体、正六角形なら六角柱）。
     /// 層ごとに別の敷き詰めを使える（互い違いの立方体では、層ごとに列のずれを逆にする）。
     ///
-    /// セルの頂点を「平面の格子点 × 層の境界（下面・上面）」の整数座標で表し、
+    /// セルを「平面の多角形の内部と周上にある格子点 × 層の境界（下面・上面）」の整数座標の集合で表し、
     /// 共有する点の並び方から接し方（面・辺・頂点）を判定する。
+    /// 周上だけでなく内部の格子点も使うので、上下の層が半マスずれて「面の一部どうし」が重なる場合も、
+    /// 重なりの部分の点を共有して面と判定できる（格子の細かさは、重なりの角が格子点に乗るように各 Tiling で選んでいる）。
     ///
     /// インデックスは「平面内のインデックス + 層 × 1 層のセル数」。層 0 が最も手前（カメラ側）の層。
     /// </summary>
@@ -101,11 +106,48 @@ namespace Mine3D.Core
         private IEnumerable<(int X, int Y, int Z)> GetVertices(int index)
         {
             int layer = GetLayer(index);
-            foreach (var p in _layerTilings[layer].GetVertices(GetPlanarIndex(index)))
+            foreach (var p in LatticePointsInPolygon(_layerTilings[layer].GetVertices(GetPlanarIndex(index))))
             {
                 yield return (p.X, p.Y, layer);
                 yield return (p.X, p.Y, layer + 1);
             }
+        }
+
+        /// <summary>凸多角形の内部と周上にある格子点をすべて返す。</summary>
+        public static List<LatticePoint> LatticePointsInPolygon(IReadOnlyList<LatticePoint> polygon)
+        {
+            int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
+            long area2 = 0;
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                var a = polygon[i];
+                var b = polygon[(i + 1) % polygon.Count];
+                minX = Math.Min(minX, a.X);
+                minY = Math.Min(minY, a.Y);
+                maxX = Math.Max(maxX, a.X);
+                maxY = Math.Max(maxY, a.Y);
+                area2 += (long)a.X * b.Y - (long)b.X * a.Y;
+            }
+            int orientation = Math.Sign(area2);
+
+            var result = new List<LatticePoint>();
+            for (int y = minY; y <= maxY; y++)
+            {
+                for (int x = minX; x <= maxX; x++)
+                {
+                    bool inside = true;
+                    for (int i = 0; i < polygon.Count && inside; i++)
+                    {
+                        var a = polygon[i];
+                        var b = polygon[(i + 1) % polygon.Count];
+                        long cross = (long)(b.X - a.X) * (y - a.Y) - (long)(b.Y - a.Y) * (x - a.X);
+                        // 周上（cross = 0）も含める。外側なら符号が多角形の向きと逆になる
+                        if (cross != 0 && Math.Sign(cross) != orientation) inside = false;
+                    }
+                    if (inside) result.Add(new LatticePoint(x, y));
+                }
+            }
+            return result;
         }
 
         private static Tiling[] Repeat(Tiling tiling, int layers)
