@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Unity を起動せずに Core ロジックのテストを回すためのプロジェクト。
+    Assets 配下の Core と EditMode テストのソースをそのまま参照してビルドする。
+    実行: dotnet test DotnetTests
+    ※ Unity と同じ C# 9 に揃えている（Unity で使えない新しい構文を検出するため）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Assets/_Project/Scripts/Core/**/*.cs" />
+    <Compile Include="../Assets/_Project/Tests/EditMode/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Unity の Test Framework と同系統の NUnit 3 系に合わせる（NUnit 4 は旧来の Assert が使えない） -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+</Project>

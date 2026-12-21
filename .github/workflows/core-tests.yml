@@ -1,0 +1,34 @@
+# Core（Unity 非依存のゲームロジック）のテストを GitHub 上で自動実行する。
+# Unity は使わず、DotnetTests プロジェクトで NUnit テストを回す。
+name: Core tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Assets/_Project/Scripts/Core/**"
+      - "Assets/_Project/Tests/**"
+      - "DotnetTests/**"
+      - ".github/workflows/core-tests.yml"
+  pull_request:
+    paths:
+      - "Assets/_Project/Scripts/Core/**"
+      - "Assets/_Project/Tests/**"
+      - "DotnetTests/**"
+      - ".github/workflows/core-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false # テストに画像などは不要なので LFS の転送量を使わない
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run Core tests
+        run: dotnet test DotnetTests --logger "console;verbosity=normal"

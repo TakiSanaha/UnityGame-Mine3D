@@ -121,3 +121,8 @@ InitTestScene*.unity*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Unity 外で Core のテストを回す .NET プロジェクト（*.csproj の除外から外す）
+!/DotnetTests/*.csproj
+/DotnetTests/[Bb]in/
+/DotnetTests/[Oo]bj/
