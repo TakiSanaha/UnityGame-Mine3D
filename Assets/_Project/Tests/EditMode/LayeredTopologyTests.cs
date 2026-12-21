@@ -229,7 +229,7 @@ namespace Mine3D.Core.Tests
             Assert.AreEqual(9, LayeredTopology.LatticePointsInPolygon(square).Count);
         }
 
-        // ---- ずらした六角柱（層ごとに半マス横にずらす） ----
+        // ---- ずらした六角柱（層ごとに、中心が下の層の「3 マスが集まる角」の真上に来るよう斜めにずらす） ----
 
         private static LayeredTopology CreateShiftedHex(SolidNeighborMode mode, int columns = 8, int rows = 8, int layers = 3)
         {
@@ -241,37 +241,42 @@ namespace Mine3D.Core.Tests
             return new LayeredTopology(tilings, mode);
         }
 
-        // 中間の層: 層内 6 ＋ 上下の層それぞれ 4（すべて面の一部が重なる）。辺・頂点だけで接するマスはない
-        [TestCase(SolidNeighborMode.Face)]
-        [TestCase(SolidNeighborMode.FaceOrEdge)]
-        [TestCase(SolidNeighborMode.FaceEdgeOrVertex)]
-        public void ShiftedHex_MiddleLayer_HasFourteenFaceNeighbors(SolidNeighborMode mode)
+        // 中間の層: 層内 6 ＋ 上下の層それぞれ 3（面の 1/3 ずつが重なる）
+        [TestCase(SolidNeighborMode.Face, 12)]
+        [TestCase(SolidNeighborMode.FaceOrEdge, 12)]
+        [TestCase(SolidNeighborMode.FaceEdgeOrVertex, 18)] // 上下それぞれ 3 マスと頂点だけで接する
+        public void ShiftedHex_MiddleLayer_NeighborCounts(SolidNeighborMode mode, int expected)
         {
             var topology = CreateShiftedHex(mode);
-            Assert.AreEqual(14, topology.GetNeighbors(topology.ToIndex(4 + 4 * 8, 1)).Count);
-            Assert.AreEqual(14, topology.GetNeighbors(topology.ToIndex(4 + 5 * 8, 1)).Count);
+            Assert.AreEqual(expected, topology.GetNeighbors(topology.ToIndex(4 + 4 * 8, 1)).Count);
+            Assert.AreEqual(expected, topology.GetNeighbors(topology.ToIndex(4 + 5 * 8, 1)).Count);
         }
 
         [Test]
-        public void ShiftedHex_OuterLayer_HasTenNeighbors()
+        public void ShiftedHex_OuterLayer_HasNineNeighbors()
         {
             var topology = CreateShiftedHex(SolidNeighborMode.Face);
-            Assert.AreEqual(10, topology.GetNeighbors(topology.ToIndex(4 + 4 * 8, 0)).Count);
+            Assert.AreEqual(9, topology.GetNeighbors(topology.ToIndex(4 + 4 * 8, 0)).Count);
+            Assert.AreEqual(9, topology.GetNeighbors(topology.ToIndex(4 + 4 * 8, 2)).Count);
         }
 
         [Test]
-        public void ShiftedHex_OtherLayers_FourNeighborsInThreeRows()
+        public void ShiftedHex_OtherLayers_ThreeCellsMeetingAtOneCorner()
         {
+            // 上下の層で重なる 3 マスは、1 つの角に集まる 3 マス（互いに隣り合っている）
             var topology = CreateShiftedHex(SolidNeighborMode.Face);
             int index = topology.ToIndex(4 + 4 * 8, 1);
             foreach (int layer in new[] { 0, 2 })
             {
                 var others = topology.GetNeighbors(index).Where(n => topology.GetLayer(n) == layer).ToList();
-                Assert.AreEqual(4, others.Count, $"layer={layer}");
-                // 同じ行で 2 つ、上下の行で 1 つずつ
-                Assert.AreEqual(2, others.Count(n => topology.GetPlanarIndex(n) / 8 == 4), $"layer={layer}");
-                Assert.AreEqual(1, others.Count(n => topology.GetPlanarIndex(n) / 8 == 3), $"layer={layer}");
-                Assert.AreEqual(1, others.Count(n => topology.GetPlanarIndex(n) / 8 == 5), $"layer={layer}");
+                Assert.AreEqual(3, others.Count, $"layer={layer}");
+                foreach (int a in others)
+                {
+                    foreach (int b in others)
+                    {
+                        if (a != b) CollectionAssert.Contains(topology.GetNeighbors(a), b);
+                    }
+                }
             }
         }
 

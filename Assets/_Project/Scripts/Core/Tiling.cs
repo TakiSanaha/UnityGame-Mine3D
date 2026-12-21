@@ -14,7 +14,7 @@ namespace Mine3D.Core
 
         /// <summary>
         /// 正六角形（頂点が上を向く向き。奇数行を半マス右にずらす）。
-        /// 3D の六角柱では、層ごとに半マス横にずらして積む。
+        /// 3D の六角柱では、層ごとに斜めにずらし、マスの中心が下の層の「3 マスが集まる角」の真上に来るように積む。
         /// </summary>
         Hexagon,
 
@@ -101,8 +101,8 @@ namespace Mine3D.Core
         /// <param name="columns">列数。</param>
         /// <param name="rows">行数。</param>
         /// <param name="phase">
-        /// 全体を半マス右にずらすか（0: ずらさない、1: ずらす）。互い違いの正方形と正六角形で使う。
-        /// 3D で層ごとに 0 と 1 を交互に使うと、上下の層が半マスずつ横にずれ、頂点だけで接するマスがなくなる。
+        /// 3D で層ごとに 0 と 1 を交互に指定して、上下の層をずらすためのもの（0: ずらさない、1: ずらす）。
+        /// 互い違いの正方形は半マス右へ、正六角形は「3 マスが集まる角」の位置まで斜め（右下）へずらす。
         /// ほかの形では無視する。
         /// </param>
         public static Tiling Create(TileShape shape, int columns, int rows, int phase = 0)
@@ -114,7 +114,10 @@ namespace Mine3D.Core
             {
                 case TileShape.Square: return CreateSquare(columns, rows);
                 case TileShape.Triangle: return CreateTriangle(columns, rows);
-                case TileShape.Hexagon: return CreateHexagon(columns, rows, phase);
+                case TileShape.Hexagon:
+                    // 六角形の中心から右下の角まで（x: 幅の半分、y: 辺の半分）ずらす
+                    int shift = ((phase % 2) + 2) % 2;
+                    return CreateHexagon(columns, rows, shift, shift);
                 case TileShape.StaggeredSquare: return CreateStaggeredSquare(columns, rows, phase);
                 default: throw new ArgumentOutOfRangeException(nameof(shape));
             }
@@ -198,16 +201,20 @@ namespace Mine3D.Core
 
         // 正六角形（頂点が上）: x は幅の半分（√3/2）、y は辺の半分（1/2）を 1 単位とする。
         // 奇数行は半マス右にずらす。中心は (2c + 1 + 行の奇偶 + phase, 3r + 2)。
-        private static Tiling CreateHexagon(int columns, int rows, int phase)
+        /// <summary>
+        /// 正六角形の敷き詰めを、格子の単位（x: 幅の半分、y: 辺の半分）で指定した量だけずらして作る。
+        /// </summary>
+        public static Tiling CreateHexagon(int columns, int rows, int offsetX, int offsetY)
         {
-            int offsetX = ((phase % 2) + 2) % 2;
+            if (columns <= 0) throw new ArgumentOutOfRangeException(nameof(columns), "列数は 1 以上にしてください。");
+            if (rows <= 0) throw new ArgumentOutOfRangeException(nameof(rows), "行数は 1 以上にしてください。");
             var cells = new LatticePoint[columns * rows][];
             for (int r = 0; r < rows; r++)
             {
                 for (int c = 0; c < columns; c++)
                 {
                     int cx = 2 * c + 1 + (r % 2) + offsetX;
-                    int cy = 3 * r + 2;
+                    int cy = 3 * r + 2 + offsetY;
                     cells[c + r * columns] = new[]
                     {
                         new LatticePoint(cx, cy - 2),

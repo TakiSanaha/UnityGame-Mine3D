@@ -81,7 +81,7 @@ namespace Mine3D.Game
         /// <summary>3D のマスの形（Square = 互い違いの立方体、Hexagon = 六角柱）。</summary>
         public TileShape solidShape = TileShape.Hexagon;
 
-        /// <summary>3D の隣接の定義（立方体で使う。ずらした六角柱はどれでも同じ）。</summary>
+        /// <summary>3D の隣接の定義（立方体で使う。六角柱は面のみで固定）。</summary>
         public SolidNeighborMode solidNeighborMode = SolidNeighborMode.Face;
 
         public SizePreset size2D = SizePreset.Small;
@@ -206,16 +206,22 @@ namespace Mine3D.Game
         public static int GetNeighborCount(TileShape shape) => shape == TileShape.Hexagon ? 6 : 8;
 
         /// <summary>
-        /// 3D で、内側のセル（中間の層）が持つ近傍の数。どちらの形も層ごとに半マス横にずらして積むので、
-        /// 頂点だけで接するマスはない。
-        /// - 互い違いの立方体: 層内 6 ＋ 上下の層それぞれ 面 3・辺 2 → 面のみ 12、辺も含めて 16
-        /// - 六角柱: 層内 6 ＋ 上下の層それぞれ 面 4 → どの定義でも 14
+        /// 3D で、内側のセル（中間の層）が持つ近傍の数。
+        /// - 互い違いの立方体（層ごとに半マス横にずらす）: 層内 6 ＋ 上下の層それぞれ 面 3・辺 2 → 面のみ 12、辺も含めて 16
+        /// - 六角柱（層ごとに「3 マスが集まる角」の真上へ斜めにずらす）: 層内 6 ＋ 上下の層それぞれ 面 3 → 12
+        ///   （上下の層には頂点だけで接するマスも 3 つずつあるが、数えない）
         /// </summary>
         public static int GetSolidNeighborCount(TileShape shape, SolidNeighborMode mode)
         {
-            if (shape == TileShape.Hexagon) return 14;
+            if (shape == TileShape.Hexagon) return 12;
             return mode == SolidNeighborMode.Face ? 12 : 16;
         }
+
+        /// <summary>実際に盤面を作るときの 3D の隣接の定義（六角柱は面のみ、立方体は面のみか辺も含む）。</summary>
+        public SolidNeighborMode EffectiveSolidNeighborMode =>
+            solidShape == TileShape.Hexagon || solidNeighborMode == SolidNeighborMode.Face
+                ? SolidNeighborMode.Face
+                : SolidNeighborMode.FaceOrEdge;
 
         /// <summary>現在の設定で、内側のセルが持つ近傍の数。</summary>
         public int GetActiveNeighborCount() =>
