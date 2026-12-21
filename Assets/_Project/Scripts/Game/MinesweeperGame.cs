@@ -16,6 +16,7 @@ namespace Mine3D.Game
     /// - R キー: 同じ設定でやり直し
     /// - Esc キー / Config ボタン: Config メニューの開閉
     /// - 矢印キー: カメラの回転（左右）・傾き（上下）、Home キーで元に戻す
+    /// - 3D のみ: Tab キーでフォーカスする層を切り替え、数字キー 1〜9 で層を選択、0 ですべての層
     /// </summary>
     [RequireComponent(typeof(BoardView))]
     public sealed class MinesweeperGame : MonoBehaviour
@@ -45,9 +46,16 @@ namespace Mine3D.Game
         private const float HudHeight = 64f;
         private const float ReferenceScreenHeight = 720f;
         private const float ConfigWidth = 520f;
-        private const float ConfigHeight = 560f;
+        private const float ConfigHeight = 620f;
 
+        private static readonly string[] DimensionLabels = { "2D (plane)", "3D (layers)" };
         private static readonly string[] ShapeLabels = { "Square", "Triangle", "Hexagon" };
+        private static readonly string[] SolidShapeLabels = { "Cube", "Hex prism" };
+        private static readonly TileShape[] SolidShapes = { TileShape.Square, TileShape.Hexagon };
+        private static readonly Key[] LayerKeys =
+        {
+            Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.Digit6, Key.Digit7, Key.Digit8, Key.Digit9,
+        };
         private static readonly string[] DifficultyLabels = { "Beginner", "Intermediate", "Expert", "Custom" };
 
         private BoardView _view;
@@ -74,6 +82,8 @@ namespace Mine3D.Game
         private string _customRowsText;
         private string _customMinesText;
         private bool _previewHighlight;
+        private float _previewThickness;
+        private float _previewLayerGap;
 
         private GUIStyle _hudLabelStyle;
         private GUIStyle _hudStatusStyle;
@@ -103,11 +113,13 @@ namespace Mine3D.Game
         public void NewGame()
         {
             _size = _settings.Resolve();
-            var tiling = Tiling.Create(_settings.shape, _size.Columns, _size.Rows);
-            var topology = tiling.CreateTopology(_settings.neighborMode);
+            var tiling = Tiling.Create(_settings.ActiveShape, _size.Columns, _size.Rows);
+            IBoardTopology topology = _settings.Is3D
+                ? new LayeredTopology(tiling, _size.Layers, _settings.solidNeighborMode)
+                : (IBoardTopology)tiling.CreateTopology(_settings.neighborMode);
             _board = new MinesweeperBoard(topology, _size.Mines, seed != 0 ? seed : (int?)null);
-            _view.SetAppearance(_settings.thickness, _settings.highlightNeighbors);
-            _view.Build(_board, tiling);
+            ApplyAppearance(_settings);
+            _view.Build(_board, tiling, _size.Layers, _settings.Is3D);
 
             _timerStarted = false;
             _startTime = 0f;
@@ -129,13 +141,18 @@ namespace Mine3D.Game
 
             if (sameRules)
             {
-                _view.SetAppearance(_settings.thickness, _settings.highlightNeighbors);
+                ApplyAppearance(_settings);
                 FitCamera();
             }
             else
             {
                 NewGame();
             }
+        }
+
+        private void ApplyAppearance(GameSettings settings)
+        {
+            _view.SetAppearance(settings.thickness, settings.layerGap, settings.highlightNeighbors);
         }
 
         private void ResetCameraAngles()
@@ -171,7 +188,11 @@ namespace Mine3D.Game
                     NewGame();
                     return;
                 }
-                if (!_configOpen) HandleCameraKeys(keyboard);
+                if (!_configOpen)
+                {
+                    HandleCameraKeys(keyboard);
+                    HandleLayerKeys(keyboard);
+                }
             }
 
             if (_configOpen)
@@ -244,6 +265,31 @@ namespace Mine3D.Game
             }
         }
 
+        // ---- 3D の層フォーカス ----
+
+        private void HandleLayerKeys(Keyboard keyboard)
+        {
+            if (!_view.Is3D) return;
+
+            int focus = _view.FocusLayer;
+            if (keyboard.tabKey.wasPressedThisFrame)
+            {
+                // すべて → 1 層目 → 2 層目 → … → すべて
+                focus = focus + 1 >= _view.Layers ? -1 : focus + 1;
+            }
+            if (keyboard.digit0Key.wasPressedThisFrame) focus = -1;
+            for (int i = 0; i < LayerKeys.Length && i < _view.Layers; i++)
+            {
+                if (keyboard[LayerKeys[i]].wasPressedThisFrame) focus = i;
+            }
+
+            if (focus != _view.FocusLayer)
+            {
+                _view.SetFocusLayer(focus);
+                _view.SetHover(-1);
+            }
+        }
+
         // ---- カメラ ----
 
         private void HandleCameraKeys(Keyboard keyboard)
@@ -296,7 +342,7 @@ namespace Mine3D.Game
             var extent = new Vector2(board.x * cos + board.y * sin, board.x * sin + board.y * cos) * (1f + margin * 2f);
 
             // 盤面の基準面は z = 0、角柱は -Z 側に伸びる。厚みの中ほどを注視点にする
-            var center = _view.Center + new Vector3(0f, 0f, -_view.Thickness * 0.5f);
+            var center = _view.Center + new Vector3(0f, 0f, -_view.StackDepth * 0.5f);
 
             // カメラは盤面の手前（-Z 側）にあり、傾けると盤面の下側から見上げる位置へ回り込む
             var rotation = Quaternion.AngleAxis(_viewYaw, Vector3.forward) * Quaternion.AngleAxis(-_viewTilt, Vector3.right);
@@ -326,7 +372,7 @@ namespace Mine3D.Game
                 float tanH = tanV * aspect;
 
                 // 傾けると盤面の縦方向は cos(傾き) 倍に縮んで見え、厚みの分だけ伸びる
-                float halfHeight = extent.y * 0.5f * Mathf.Cos(tiltRad) + _view.Thickness * Mathf.Sin(tiltRad);
+                float halfHeight = extent.y * 0.5f * Mathf.Cos(tiltRad) + _view.StackDepth * 0.5f * Mathf.Sin(tiltRad);
                 float halfWidth = extent.x * 0.5f;
                 float distance = Mathf.Max(halfHeight / (tanV * available), halfWidth / tanH);
                 // 手前側の縁はカメラに近いぶん大きく見えるので、その分だけ離す
@@ -356,6 +402,8 @@ namespace Mine3D.Game
             _customRowsText = _draft.customRows.ToString();
             _customMinesText = _draft.customMines.ToString();
             _previewHighlight = _draft.highlightNeighbors;
+            _previewThickness = _draft.thickness;
+            _previewLayerGap = _draft.layerGap;
             _configOpen = true;
         }
 
@@ -364,7 +412,7 @@ namespace Mine3D.Game
             if (_configOpen)
             {
                 // プレビュー中の見た目を、確定している設定に戻す
-                _view.SetAppearance(_settings.thickness, _settings.highlightNeighbors);
+                ApplyAppearance(_settings);
                 ResetCameraAngles();
                 FitCamera();
             }
@@ -375,10 +423,14 @@ namespace Mine3D.Game
         // Config で見た目を変えている間は、盤面にすぐ反映して確認できるようにする
         private void PreviewAppearance()
         {
-            if (!Mathf.Approximately(_draft.thickness, _view.Thickness) || _draft.highlightNeighbors != _previewHighlight)
+            if (!Mathf.Approximately(_draft.thickness, _previewThickness)
+                || !Mathf.Approximately(_draft.layerGap, _previewLayerGap)
+                || _draft.highlightNeighbors != _previewHighlight)
             {
+                _previewThickness = _draft.thickness;
+                _previewLayerGap = _draft.layerGap;
                 _previewHighlight = _draft.highlightNeighbors;
-                _view.SetAppearance(_draft.thickness, _draft.highlightNeighbors);
+                ApplyAppearance(_draft);
                 FitCamera();
             }
             if (!Mathf.Approximately(_draft.viewTilt, _viewTilt) || !Mathf.Approximately(_viewYaw, 0f))
@@ -438,8 +490,17 @@ namespace Mine3D.Game
                     _hudStatusStyle.normal.textColor = new Color(1f, 0.5f, 0.5f);
                     break;
                 default:
-                    int neighbors = GameSettings.GetNeighborCount(_settings.shape, _settings.neighborMode);
-                    status = $"{ShapeLabels[(int)_settings.shape]} {_size.Columns}x{_size.Rows}  ({neighbors} neighbors)";
+                    int neighbors = _settings.GetActiveNeighborCount();
+                    if (_settings.Is3D)
+                    {
+                        string shapeName = SolidShapeLabels[_settings.solidShape == TileShape.Hexagon ? 1 : 0];
+                        string layer = _view.FocusLayer < 0 ? "All" : (_view.FocusLayer + 1).ToString();
+                        status = $"{shapeName} {_size.Columns}x{_size.Rows}x{_size.Layers}  ({neighbors} nb)  Layer: {layer} [Tab]";
+                    }
+                    else
+                    {
+                        status = $"{ShapeLabels[(int)_settings.shape]} {_size.Columns}x{_size.Rows}  ({neighbors} neighbors)";
+                    }
                     _hudStatusStyle.normal.textColor = Color.white;
                     break;
             }
@@ -483,34 +544,65 @@ namespace Mine3D.Game
             GUILayout.BeginArea(new Rect(rect.x + 16, rect.y + 12, rect.width - 32, rect.height - 24));
 
             GUILayout.Label("Config", _sectionStyle);
+            GUILayout.Space(4);
+
+            // 画面の構成（どの項目を出すか）は、この描画の最初の値で決める。
+            // IMGUI は 1 フレームに複数回 OnGUI を呼ぶため、途中で構成が変わるとレイアウトが崩れる。
+            // 選択の変更は最後にまとめて _draft に反映する。
+            bool is3D = _draft.Is3D;
+            var difficulty = _draft.difficulty;
+
+            // モード（2D / 3D）
+            GUILayout.Label("Mode", _sectionStyle);
+            int dimension = GUILayout.Toolbar((int)_draft.dimension, DimensionLabels, GUILayout.Height(30));
             GUILayout.Space(6);
 
-            // セルの形
+            // マスの形と隣接の定義
             GUILayout.Label("Cell shape", _sectionStyle);
-            _draft.shape = (TileShape)GUILayout.Toolbar((int)_draft.shape, ShapeLabels, GUILayout.Height(30));
-            GUILayout.Space(8);
+            int shapeChoice;
+            int neighborChoice;
+            if (is3D)
+            {
+                int solidIndex = _draft.solidShape == TileShape.Hexagon ? 1 : 0;
+                shapeChoice = GUILayout.Toolbar(solidIndex, SolidShapeLabels, GUILayout.Height(30));
+                GUILayout.Space(6);
 
-            // 隣接の定義
-            GUILayout.Label("Neighbors (cells counted by the numbers)", _sectionStyle);
-            bool isHexagon = _draft.shape == TileShape.Hexagon;
-            var neighborLabels = new[]
-            {
-                $"Edge only ({GameSettings.GetNeighborCount(_draft.shape, NeighborMode.EdgeOnly)})",
-                $"Edge + Vertex ({GameSettings.GetNeighborCount(_draft.shape, NeighborMode.EdgeOrVertex)})",
-            };
-            GUI.enabled = !isHexagon;
-            _draft.neighborMode = (NeighborMode)GUILayout.Toolbar((int)_draft.neighborMode, neighborLabels, GUILayout.Height(30));
-            GUI.enabled = true;
-            if (isHexagon)
-            {
-                GUILayout.Label("Hexagons only touch along edges, so both options give 6 neighbors.", _noteStyle);
+                var shapeForLabels = SolidShapes[solidIndex];
+                GUILayout.Label("Neighbors (cells counted by the numbers)", _sectionStyle);
+                var neighborLabels = new[]
+                {
+                    $"Face ({GameSettings.GetSolidNeighborCount(shapeForLabels, SolidNeighborMode.Face)})",
+                    $"+ Edge ({GameSettings.GetSolidNeighborCount(shapeForLabels, SolidNeighborMode.FaceOrEdge)})",
+                    $"+ Vertex ({GameSettings.GetSolidNeighborCount(shapeForLabels, SolidNeighborMode.FaceEdgeOrVertex)})",
+                };
+                neighborChoice = GUILayout.Toolbar((int)_draft.solidNeighborMode, neighborLabels, GUILayout.Height(30));
+                GUILayout.Label(shapeForLabels == TileShape.Hexagon
+                    ? "Hex prisms: '+ Vertex' is the same as '+ Edge'. Counts are for the middle layer."
+                    : "Counts are for a cell in the middle layer.", _noteStyle);
             }
-            GUILayout.Space(8);
+            else
+            {
+                shapeChoice = GUILayout.Toolbar((int)_draft.shape, ShapeLabels, GUILayout.Height(30));
+                GUILayout.Space(6);
+
+                bool isHexagon = _draft.shape == TileShape.Hexagon;
+                GUILayout.Label("Neighbors (cells counted by the numbers)", _sectionStyle);
+                var neighborLabels = new[]
+                {
+                    $"Edge only ({GameSettings.GetNeighborCount(_draft.shape, NeighborMode.EdgeOnly)})",
+                    $"Edge + Vertex ({GameSettings.GetNeighborCount(_draft.shape, NeighborMode.EdgeOrVertex)})",
+                };
+                GUI.enabled = !isHexagon;
+                neighborChoice = GUILayout.Toolbar((int)_draft.neighborMode, neighborLabels, GUILayout.Height(30));
+                GUI.enabled = true;
+                GUILayout.Label(isHexagon ? "Hexagons only touch along edges, so both options give 6 neighbors." : " ", _noteStyle);
+            }
+            GUILayout.Space(6);
 
             // 難易度
-            GUILayout.Label("Difficulty", _sectionStyle);
-            _draft.difficulty = (DifficultyLevel)GUILayout.Toolbar((int)_draft.difficulty, DifficultyLabels, GUILayout.Height(30));
-            if (_draft.difficulty == DifficultyLevel.Custom)
+            GUILayout.Label(is3D ? $"Difficulty (size per layer, {_draft.layers} layers)" : "Difficulty", _sectionStyle);
+            int difficultyChoice = GUILayout.Toolbar((int)difficulty, DifficultyLabels, GUILayout.Height(30));
+            if (difficulty == DifficultyLevel.Custom)
             {
                 GUILayout.BeginHorizontal();
                 _customColumnsText = IntField("Columns", _customColumnsText, ref _draft.customColumns);
@@ -521,16 +613,30 @@ namespace Mine3D.Game
 
             var size = _draft.Resolve();
             float density = 100f * size.Mines / size.CellCount;
-            GUILayout.Label($"Board: {size.Columns} x {size.Rows} = {size.CellCount} cells, {size.Mines} mines ({density:0.#}%)", _noteStyle);
-            GUILayout.Space(8);
+            string dimensions = is3D ? $"{size.Columns} x {size.Rows} x {size.Layers}" : $"{size.Columns} x {size.Rows}";
+            GUILayout.Label($"Board: {dimensions} = {size.CellCount} cells, {size.Mines} mines ({density:0.#}%)", _noteStyle);
+            GUILayout.Space(6);
 
             // 見た目（ゲームを続けたまま変更でき、盤面にすぐ反映される）
             GUILayout.Label("Appearance (previewed live)", _sectionStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"Thickness: {_draft.thickness:0.00}", GUILayout.Width(150));
-            float thickness = GUILayout.HorizontalSlider(_draft.thickness, GameSettings.MinThickness, GameSettings.MaxThickness);
-            _draft.thickness = Mathf.Round(thickness * 20f) / 20f;
+            if (is3D)
+            {
+                GUILayout.Label($"Layer gap: {_draft.layerGap:0.00}", GUILayout.Width(150));
+                float layerGap = GUILayout.HorizontalSlider(_draft.layerGap, 0f, GameSettings.MaxLayerGap);
+                _draft.layerGap = Mathf.Round(layerGap * 20f) / 20f;
+            }
+            else
+            {
+                GUILayout.Label($"Thickness: {_draft.thickness:0.00}", GUILayout.Width(150));
+                float thickness = GUILayout.HorizontalSlider(_draft.thickness, GameSettings.MinThickness, GameSettings.MaxThickness);
+                _draft.thickness = Mathf.Round(thickness * 20f) / 20f;
+            }
             GUILayout.EndHorizontal();
+            if (is3D)
+            {
+                GUILayout.Label("Cell height is fixed: cube = edge length, hex prism = 2 x edge length.", _noteStyle);
+            }
 
             GUILayout.BeginHorizontal();
             GUILayout.Label($"View tilt: {_draft.viewTilt:0}°", GUILayout.Width(150));
@@ -538,7 +644,9 @@ namespace Mine3D.Game
             GUILayout.EndHorizontal();
 
             _draft.highlightNeighbors = GUILayout.Toggle(_draft.highlightNeighbors, " Highlight neighbors of the cell under the cursor");
-            GUILayout.Label("Arrow keys rotate / tilt the camera during play (Home resets).", _noteStyle);
+            GUILayout.Label(is3D
+                ? "Arrow keys: rotate / tilt (Home resets).  Tab or 1-9: focus a layer, 0: all layers."
+                : "Arrow keys rotate / tilt the camera during play (Home resets).", _noteStyle);
 
             PreviewAppearance();
 
@@ -563,6 +671,23 @@ namespace Mine3D.Game
             GUILayout.EndHorizontal();
 
             GUILayout.EndArea();
+
+            // 選択の変更を反映する（次のフレームの描画から画面構成に反映される）
+            if (_draft != null)
+            {
+                _draft.dimension = (BoardDimension)dimension;
+                if (is3D)
+                {
+                    _draft.solidShape = SolidShapes[shapeChoice];
+                    _draft.solidNeighborMode = (SolidNeighborMode)neighborChoice;
+                }
+                else
+                {
+                    _draft.shape = (TileShape)shapeChoice;
+                    _draft.neighborMode = (NeighborMode)neighborChoice;
+                }
+                _draft.difficulty = (DifficultyLevel)difficultyChoice;
+            }
         }
 
         // 数値入力欄。数字として読めたときだけ値を更新する

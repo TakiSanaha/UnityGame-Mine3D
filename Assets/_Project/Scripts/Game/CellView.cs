@@ -14,6 +14,7 @@ namespace Mine3D.Game
 
         private Transform _body;
         private MeshRenderer _bodyRenderer;
+        private MeshCollider _bodyCollider;
         private Transform _labelTransform;
         private TextMesh _label;
         private MaterialPropertyBlock _capBlock;
@@ -49,7 +50,8 @@ namespace Mine3D.Game
             _bodyRenderer.sharedMaterials = new[] { bodyMaterial, bodyMaterial };
             _bodyRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             _bodyRenderer.receiveShadows = false;
-            body.AddComponent<MeshCollider>().sharedMesh = prismMesh;
+            _bodyCollider = body.AddComponent<MeshCollider>();
+            _bodyCollider.sharedMesh = prismMesh;
 
             // 数字などのラベル（カメラは -Z 側から盤面を見ている前提）
             var labelObject = new GameObject("Label");
@@ -71,7 +73,11 @@ namespace Mine3D.Game
         /// <param name="heightRatio">本体の厚み（基準に対する比率）。未開封は厚く、開封済みは薄くする。</param>
         /// <param name="text">ラベルの文字（空なら非表示）。</param>
         /// <param name="textColor">ラベルの色。</param>
-        public void Apply(Color color, float heightRatio, string text, Color textColor)
+        /// <param name="footprint">
+        /// 大きさの比率（1 で通常）。1 未満は 3D のフォーカス外の層の縮小表示で、
+        /// 奥の層が見えるように小さくし、ラベルとクリック判定を無効にする。
+        /// </param>
+        public void Apply(Color color, float heightRatio, string text, Color textColor, float footprint = 1f)
         {
             var side = new Color(color.r * _sideShade, color.g * _sideShade, color.b * _sideShade, color.a);
             _capBlock.SetColor(BaseColorId, color);
@@ -81,14 +87,18 @@ namespace Mine3D.Game
             _bodyRenderer.SetPropertyBlock(_capBlock, PrismMeshBuilder.CapSubMesh);
             _bodyRenderer.SetPropertyBlock(_sideBlock, PrismMeshBuilder.SideSubMesh);
 
-            // 底面を z = 0 にそろえ、厚みの分だけカメラ側へ伸ばす
-            float depth = Mathf.Max(0.001f, _thicknessUnit * heightRatio);
-            _body.localScale = new Vector3(1f, 1f, depth);
-            _body.localPosition = new Vector3(0f, 0f, -depth * 0.5f);
+            // 底面を z = 0 にそろえ、厚みの分だけカメラ側へ伸ばす（縮小表示のときは本来の位置の中ほどに小さく置く）
+            float fullDepth = Mathf.Max(0.001f, _thicknessUnit * heightRatio);
+            bool normal = footprint >= 0.999f;
+            float depth = fullDepth * footprint;
+            float centerZ = -fullDepth * 0.5f;
+            _body.localScale = new Vector3(footprint, footprint, depth);
+            _body.localPosition = new Vector3(0f, 0f, centerZ);
+            _bodyCollider.enabled = normal;
 
             // 上面の少し手前にラベルを置く
-            _labelTransform.localPosition = new Vector3(0f, 0f, -depth - 0.01f);
-            _label.text = text ?? string.Empty;
+            _labelTransform.localPosition = new Vector3(0f, 0f, -fullDepth - 0.01f);
+            _label.text = normal ? text ?? string.Empty : string.Empty;
             _label.color = textColor;
         }
     }

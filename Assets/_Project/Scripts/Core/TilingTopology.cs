@@ -46,47 +46,8 @@ namespace Mine3D.Core
 
         private static int[][] BuildNeighbors(Tiling tiling, NeighborMode mode)
         {
-            // 頂点 → その頂点を持つセルの一覧
-            var cellsByVertex = new Dictionary<LatticePoint, List<int>>();
-            for (int i = 0; i < tiling.CellCount; i++)
-            {
-                foreach (var v in tiling.GetVertices(i))
-                {
-                    if (!cellsByVertex.TryGetValue(v, out var list))
-                    {
-                        list = new List<int>();
-                        cellsByVertex.Add(v, list);
-                    }
-                    list.Add(i);
-                }
-            }
-
             int requiredSharedVertices = mode == NeighborMode.EdgeOnly ? 2 : 1;
-            var result = new int[tiling.CellCount][];
-            var sharedCounts = new Dictionary<int, int>();
-
-            for (int i = 0; i < tiling.CellCount; i++)
-            {
-                sharedCounts.Clear();
-                foreach (var v in tiling.GetVertices(i))
-                {
-                    foreach (int other in cellsByVertex[v])
-                    {
-                        if (other == i) continue;
-                        sharedCounts.TryGetValue(other, out int count);
-                        sharedCounts[other] = count + 1;
-                    }
-                }
-
-                var neighbors = new List<int>(sharedCounts.Count);
-                foreach (var pair in sharedCounts)
-                {
-                    if (pair.Value >= requiredSharedVertices) neighbors.Add(pair.Key);
-                }
-                neighbors.Sort();
-                result[i] = neighbors.ToArray();
-            }
-            return result;
+            return SharedVertexNeighbors.Build(tiling.CellCount, tiling.GetVertices, requiredSharedVertices);
         }
     }
 }
