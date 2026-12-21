@@ -15,6 +15,7 @@ namespace Mine3D.Game
     /// - 中クリック: 周囲をまとめて開く
     /// - R キー: 同じ設定でやり直し
     /// - Esc キー / Config ボタン: Config メニューの開閉
+    /// - 矢印キー: カメラの回転（左右）・傾き（上下）、Home キーで元に戻す
     /// </summary>
     [RequireComponent(typeof(BoardView))]
     public sealed class MinesweeperGame : MonoBehaviour
@@ -34,11 +35,17 @@ namespace Mine3D.Game
         [SerializeField, Tooltip("盤面の周囲に空ける余白（盤面サイズに対する比率）")]
         private float margin = 0.06f;
 
+        [SerializeField, Range(20f, 60f), Tooltip("斜めから見るときのカメラの画角（度）")]
+        private float fieldOfView = 35f;
+
+        [SerializeField, Tooltip("矢印キーでカメラを回す速さ（度/秒）")]
+        private float cameraRotateSpeed = 90f;
+
         // HUD の高さ（基準解像度 720p での px）
         private const float HudHeight = 64f;
         private const float ReferenceScreenHeight = 720f;
         private const float ConfigWidth = 520f;
-        private const float ConfigHeight = 400f;
+        private const float ConfigHeight = 560f;
 
         private static readonly string[] ShapeLabels = { "Square", "Triangle", "Hexagon" };
         private static readonly string[] DifficultyLabels = { "Beginner", "Intermediate", "Expert", "Custom" };
@@ -53,6 +60,10 @@ namespace Mine3D.Game
         private float _endTime;
         private Vector2Int _lastScreenSize;
 
+        // カメラの向き（度）。傾きは Config の値から始まり、矢印キーで一時的に変えられる
+        private float _viewTilt;
+        private float _viewYaw;
+
         // IMGUI のボタンで決まった操作。OnGUI の途中で画面構成を変えると IMGUI のレイアウトが崩れるため、次の Update で実行する
         private System.Action _pendingAction;
 
@@ -62,6 +73,7 @@ namespace Mine3D.Game
         private string _customColumnsText;
         private string _customRowsText;
         private string _customMinesText;
+        private bool _previewHighlight;
 
         private GUIStyle _hudLabelStyle;
         private GUIStyle _hudStatusStyle;
@@ -82,6 +94,8 @@ namespace Mine3D.Game
         private void Start()
         {
             _settings = rememberSettings ? GameSettings.Load(defaultSettings) : defaultSettings.Clone();
+            _settings.Resolve(); // 範囲外の値を補正する
+            ResetCameraAngles();
             NewGame();
         }
 
@@ -92,6 +106,7 @@ namespace Mine3D.Game
             var tiling = Tiling.Create(_settings.shape, _size.Columns, _size.Rows);
             var topology = tiling.CreateTopology(_settings.neighborMode);
             _board = new MinesweeperBoard(topology, _size.Mines, seed != 0 ? seed : (int?)null);
+            _view.SetAppearance(_settings.thickness, _settings.highlightNeighbors);
             _view.Build(_board, tiling);
 
             _timerStarted = false;
@@ -100,12 +115,33 @@ namespace Mine3D.Game
             FitCamera();
         }
 
-        /// <summary>設定を差し替えて新しいゲームを始める。</summary>
+        /// <summary>
+        /// 設定を差し替える。盤面のルールが変わる場合は新しいゲームを始め、
+        /// 見た目だけの変更なら今のゲームを続けたまま反映する。
+        /// </summary>
         public void ApplySettings(GameSettings settings)
         {
+            bool sameRules = _settings.HasSameRules(settings);
             _settings = settings.Clone();
+            _settings.Resolve();
             if (rememberSettings) _settings.Save();
-            NewGame();
+            ResetCameraAngles();
+
+            if (sameRules)
+            {
+                _view.SetAppearance(_settings.thickness, _settings.highlightNeighbors);
+                FitCamera();
+            }
+            else
+            {
+                NewGame();
+            }
+        }
+
+        private void ResetCameraAngles()
+        {
+            _viewTilt = _settings.viewTilt;
+            _viewYaw = 0f;
         }
 
         private void Update()
@@ -135,6 +171,7 @@ namespace Mine3D.Game
                     NewGame();
                     return;
                 }
+                if (!_configOpen) HandleCameraKeys(keyboard);
             }
 
             if (_configOpen)
@@ -209,31 +246,97 @@ namespace Mine3D.Game
 
         // ---- カメラ ----
 
+        private void HandleCameraKeys(Keyboard keyboard)
+        {
+            float step = cameraRotateSpeed * Time.deltaTime;
+            float yaw = _viewYaw;
+            float tilt = _viewTilt;
+
+            if (keyboard.leftArrowKey.isPressed) yaw -= step;
+            if (keyboard.rightArrowKey.isPressed) yaw += step;
+            if (keyboard.upArrowKey.isPressed) tilt += step * 0.5f;
+            if (keyboard.downArrowKey.isPressed) tilt -= step * 0.5f;
+            if (keyboard.homeKey.wasPressedThisFrame)
+            {
+                yaw = 0f;
+                tilt = _settings.viewTilt;
+            }
+
+            yaw = Mathf.Repeat(yaw + 180f, 360f) - 180f;
+            tilt = Mathf.Clamp(tilt, 0f, GameSettings.MaxViewTilt);
+            if (!Mathf.Approximately(yaw, _viewYaw) || !Mathf.Approximately(tilt, _viewTilt))
+            {
+                _viewYaw = yaw;
+                _viewTilt = tilt;
+                FitCamera();
+            }
+        }
+
+        /// <summary>
+        /// 盤面全体が HUD の下の領域に収まるようにカメラを置く。
+        /// 傾き 0 なら真上から見下ろす平行投影、それ以外は斜めから見る透視投影にする（角柱の厚みが見える）。
+        /// </summary>
         private void FitCamera()
         {
             _lastScreenSize = new Vector2Int(Screen.width, Screen.height);
             if (_camera == null || Screen.height == 0) return;
 
-            _camera.orthographic = true;
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = backgroundColor;
-            _camera.transform.rotation = Quaternion.identity; // +Z 方向を見る
 
             float aspect = (float)Screen.width / Screen.height;
             float hudFraction = Mathf.Clamp01(HudHeight * HudScale / Screen.height);
-            var size = _view.Size * (1f + margin * 2f);
+            float available = Mathf.Max(0.1f, 1f - hudFraction);
 
-            // HUD を除いた領域に盤面全体が収まる大きさにする
-            float sizeForHeight = size.y * 0.5f / Mathf.Max(0.1f, 1f - hudFraction);
-            float sizeForWidth = size.x * 0.5f / aspect;
-            float orthographicSize = Mathf.Max(sizeForHeight, sizeForWidth);
-            _camera.orthographicSize = orthographicSize;
+            // 盤面を回転させたときに画面上で占める幅・高さ
+            float yawRad = _viewYaw * Mathf.Deg2Rad;
+            float cos = Mathf.Abs(Mathf.Cos(yawRad));
+            float sin = Mathf.Abs(Mathf.Sin(yawRad));
+            var board = _view.Size;
+            var extent = new Vector2(board.x * cos + board.y * sin, board.x * sin + board.y * cos) * (1f + margin * 2f);
 
-            // HUD の分だけカメラを上にずらし、盤面を HUD の下の領域の中央に置く
-            var center = _view.Center;
-            _camera.transform.position = new Vector3(center.x, center.y + orthographicSize * hudFraction, center.z - 10f);
-            _camera.nearClipPlane = 0.1f;
-            _camera.farClipPlane = 100f;
+            // 盤面の基準面は z = 0、角柱は -Z 側に伸びる。厚みの中ほどを注視点にする
+            var center = _view.Center + new Vector3(0f, 0f, -_view.Thickness * 0.5f);
+
+            // カメラは盤面の手前（-Z 側）にあり、傾けると盤面の下側から見上げる位置へ回り込む
+            var rotation = Quaternion.AngleAxis(_viewYaw, Vector3.forward) * Quaternion.AngleAxis(-_viewTilt, Vector3.right);
+            _camera.transform.rotation = rotation;
+
+            if (_viewTilt < 0.5f)
+            {
+                _camera.orthographic = true;
+                float sizeForHeight = extent.y * 0.5f / available;
+                float sizeForWidth = extent.x * 0.5f / aspect;
+                float orthographicSize = Mathf.Max(sizeForHeight, sizeForWidth);
+                _camera.orthographicSize = orthographicSize;
+
+                // HUD の分だけ注視点を上にずらし、盤面を HUD の下の領域の中央に置く
+                var target = center + rotation * Vector3.up * (orthographicSize * hudFraction);
+                _camera.transform.position = target + rotation * new Vector3(0f, 0f, -50f);
+                _camera.nearClipPlane = 0.1f;
+                _camera.farClipPlane = 200f;
+            }
+            else
+            {
+                _camera.orthographic = false;
+                _camera.fieldOfView = fieldOfView;
+
+                float tiltRad = _viewTilt * Mathf.Deg2Rad;
+                float tanV = Mathf.Tan(fieldOfView * 0.5f * Mathf.Deg2Rad);
+                float tanH = tanV * aspect;
+
+                // 傾けると盤面の縦方向は cos(傾き) 倍に縮んで見え、厚みの分だけ伸びる
+                float halfHeight = extent.y * 0.5f * Mathf.Cos(tiltRad) + _view.Thickness * Mathf.Sin(tiltRad);
+                float halfWidth = extent.x * 0.5f;
+                float distance = Mathf.Max(halfHeight / (tanV * available), halfWidth / tanH);
+                // 手前側の縁はカメラに近いぶん大きく見えるので、その分だけ離す
+                distance += extent.y * 0.5f * Mathf.Sin(tiltRad);
+
+                var target = center + rotation * Vector3.up * (distance * tanV * hudFraction);
+                _camera.transform.position = target + rotation * new Vector3(0f, 0f, -distance);
+                _camera.nearClipPlane = 0.1f;
+                _camera.farClipPlane = distance + extent.magnitude + 10f;
+            }
         }
 
         // ---- HUD と Config メニュー（IMGUI。試作用の簡易表示） ----
@@ -252,13 +355,38 @@ namespace Mine3D.Game
             _customColumnsText = _draft.customColumns.ToString();
             _customRowsText = _draft.customRows.ToString();
             _customMinesText = _draft.customMines.ToString();
+            _previewHighlight = _draft.highlightNeighbors;
             _configOpen = true;
         }
 
         private void CloseConfig()
         {
+            if (_configOpen)
+            {
+                // プレビュー中の見た目を、確定している設定に戻す
+                _view.SetAppearance(_settings.thickness, _settings.highlightNeighbors);
+                ResetCameraAngles();
+                FitCamera();
+            }
             _configOpen = false;
             _draft = null;
+        }
+
+        // Config で見た目を変えている間は、盤面にすぐ反映して確認できるようにする
+        private void PreviewAppearance()
+        {
+            if (!Mathf.Approximately(_draft.thickness, _view.Thickness) || _draft.highlightNeighbors != _previewHighlight)
+            {
+                _previewHighlight = _draft.highlightNeighbors;
+                _view.SetAppearance(_draft.thickness, _draft.highlightNeighbors);
+                FitCamera();
+            }
+            if (!Mathf.Approximately(_draft.viewTilt, _viewTilt) || !Mathf.Approximately(_viewYaw, 0f))
+            {
+                _viewTilt = _draft.viewTilt;
+                _viewYaw = 0f;
+                FitCamera();
+            }
         }
 
         private void OnGUI()
@@ -394,12 +522,32 @@ namespace Mine3D.Game
             var size = _draft.Resolve();
             float density = 100f * size.Mines / size.CellCount;
             GUILayout.Label($"Board: {size.Columns} x {size.Rows} = {size.CellCount} cells, {size.Mines} mines ({density:0.#}%)", _noteStyle);
+            GUILayout.Space(8);
+
+            // 見た目（ゲームを続けたまま変更でき、盤面にすぐ反映される）
+            GUILayout.Label("Appearance (previewed live)", _sectionStyle);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"Thickness: {_draft.thickness:0.00}", GUILayout.Width(150));
+            float thickness = GUILayout.HorizontalSlider(_draft.thickness, GameSettings.MinThickness, GameSettings.MaxThickness);
+            _draft.thickness = Mathf.Round(thickness * 20f) / 20f;
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"View tilt: {_draft.viewTilt:0}°", GUILayout.Width(150));
+            _draft.viewTilt = Mathf.Round(GUILayout.HorizontalSlider(_draft.viewTilt, 0f, GameSettings.MaxViewTilt));
+            GUILayout.EndHorizontal();
+
+            _draft.highlightNeighbors = GUILayout.Toggle(_draft.highlightNeighbors, " Highlight neighbors of the cell under the cursor");
+            GUILayout.Label("Arrow keys rotate / tilt the camera during play (Home resets).", _noteStyle);
+
+            PreviewAppearance();
 
             GUILayout.FlexibleSpace();
 
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Apply & New Game", GUILayout.Width(170), GUILayout.Height(36)))
+            bool rulesChanged = !_settings.HasSameRules(_draft);
+            if (GUILayout.Button(rulesChanged ? "Apply & New Game" : "Apply", GUILayout.Width(170), GUILayout.Height(36)))
             {
                 var applied = _draft;
                 _pendingAction = () =>

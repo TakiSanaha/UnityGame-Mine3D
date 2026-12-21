@@ -6,6 +6,7 @@ namespace Mine3D.Game
     /// <summary>
     /// 凸多角形を Z 方向に押し出した角柱メッシュを作る。
     /// 正方形なら直方体、正三角形なら三角柱、正六角形なら六角柱になる。
+    /// サブメッシュ 0 が上下の面、サブメッシュ 1 が側面。側面だけ色を変えられるように分けている。
     /// </summary>
     public static class PrismMeshBuilder
     {
@@ -13,22 +14,26 @@ namespace Mine3D.Game
         /// 角柱メッシュを作る。厚みは 1（z = -0.5〜+0.5）。手前（-Z 側、カメラ側）が表面。
         /// </summary>
         /// <param name="polygon">セル中心を原点とした頂点（凸多角形、向きはどちらでもよい）。</param>
+        public const int CapSubMesh = 0;
+        public const int SideSubMesh = 1;
+
         public static Mesh Build(IReadOnlyList<Vector2> polygon, string name)
         {
             var points = new List<Vector2>(polygon);
             if (SignedArea(points) < 0f) points.Reverse(); // 反時計回りにそろえる
 
             var vertices = new List<Vector3>();
-            var triangles = new List<int>();
+            var capTriangles = new List<int>();
+            var sideTriangles = new List<int>();
             const float front = -0.5f;
             const float back = 0.5f;
 
             // 表面と裏面（扇形に三角形分割。凸多角形なのでこれで足りる）
             for (int i = 1; i < points.Count - 1; i++)
             {
-                AddTriangle(vertices, triangles,
+                AddTriangle(vertices, capTriangles,
                     To3(points[0], front), To3(points[i], front), To3(points[i + 1], front), Vector3.back);
-                AddTriangle(vertices, triangles,
+                AddTriangle(vertices, capTriangles,
                     To3(points[0], back), To3(points[i], back), To3(points[i + 1], back), Vector3.forward);
             }
 
@@ -40,13 +45,15 @@ namespace Mine3D.Game
                 var edge = b - a;
                 var outward = new Vector3(edge.y, -edge.x, 0f); // 反時計回りの多角形では辺の右側が外
 
-                AddTriangle(vertices, triangles, To3(a, front), To3(b, front), To3(b, back), outward);
-                AddTriangle(vertices, triangles, To3(a, front), To3(b, back), To3(a, back), outward);
+                AddTriangle(vertices, sideTriangles, To3(a, front), To3(b, front), To3(b, back), outward);
+                AddTriangle(vertices, sideTriangles, To3(a, front), To3(b, back), To3(a, back), outward);
             }
 
             var mesh = new Mesh { name = name };
             mesh.SetVertices(vertices);
-            mesh.SetTriangles(triangles, 0);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(capTriangles, CapSubMesh);
+            mesh.SetTriangles(sideTriangles, SideSubMesh);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;

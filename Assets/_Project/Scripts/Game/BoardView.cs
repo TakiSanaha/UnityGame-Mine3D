@@ -22,6 +22,9 @@ namespace Mine3D.Game
         [SerializeField, Range(0.5f, 2f), Tooltip("数字の大きさ（セルの内接円に対する比率）")]
         private float labelRatio = 1.2f;
 
+        [SerializeField, Range(0.2f, 1f), Tooltip("側面の明るさ（上面の色に対する比率）")]
+        private float sideShade = 0.6f;
+
         [Header("色")]
         [SerializeField] private Color hiddenColor = new Color(0.45f, 0.53f, 0.66f);
         [SerializeField] private Color hiddenHoverColor = new Color(0.60f, 0.69f, 0.82f);
@@ -31,8 +34,14 @@ namespace Mine3D.Game
         [SerializeField] private Color explodedColor = new Color(0.90f, 0.20f, 0.20f);
         [SerializeField] private Color mineColor = new Color(0.72f, 0.45f, 0.45f);
 
-        private const float HiddenHeight = 0.5f;
-        private const float RevealedHeight = 0.1f;
+        [Header("隣接マスの強調（カーソルを合わせたマスの近傍）")]
+        [SerializeField] private Color hiddenNeighborColor = new Color(0.36f, 0.70f, 0.68f);
+        [SerializeField] private Color flaggedNeighborColor = new Color(1.00f, 0.78f, 0.42f);
+        [SerializeField] private Color revealedNeighborColor = new Color(0.74f, 0.92f, 0.88f);
+
+        // 開封済みのマスの厚み（未開封の厚みに対する比率と下限）。開けたマスが沈んで見えるようにする
+        private const float RevealedHeightRatio = 0.15f;
+        private const float MinRevealedHeight = 0.04f;
         private const string FlagText = "F";
         private const string MineText = "●";
         private const string WrongFlagText = "×";
@@ -57,6 +66,26 @@ namespace Mine3D.Game
         private Font _font;
         private MinesweeperBoard _board;
         private int _hoverIndex = -1;
+        private readonly HashSet<int> _highlighted = new HashSet<int>();
+        private bool _highlightNeighbors = true;
+        private float _hiddenHeight = 0.5f;
+
+        private float HiddenHeight => _hiddenHeight;
+        private float RevealedHeight => Mathf.Max(MinRevealedHeight, _hiddenHeight * RevealedHeightRatio);
+
+        /// <summary>未開封のマスの厚み（セルの大きさに対する比率）。</summary>
+        public float Thickness => _hiddenHeight;
+
+        /// <summary>見た目の設定を変える。盤面は作り直さずに全セルを更新する。</summary>
+        /// <param name="thickness">未開封のマスの厚み（セルの大きさに対する比率）。</param>
+        /// <param name="highlightNeighbors">カーソルを合わせたマスの隣接マスを強調するか。</param>
+        public void SetAppearance(float thickness, bool highlightNeighbors)
+        {
+            _hiddenHeight = Mathf.Max(0.01f, thickness);
+            _highlightNeighbors = highlightNeighbors;
+            UpdateHighlight();
+            RefreshAll();
+        }
 
         /// <summary>盤面の中心（ワールド座標）。</summary>
         public Vector3 Center => transform.position;
@@ -72,6 +101,7 @@ namespace Mine3D.Game
 
             _board = board;
             _hoverIndex = -1;
+            _highlighted.Clear();
 
             float side = GetSideLength(tiling.Shape);
             float unitX = (float)tiling.UnitX * side;
@@ -114,7 +144,7 @@ namespace Mine3D.Game
                 cellObject.transform.localPosition = center - boardCenter;
                 var cell = cellObject.AddComponent<CellView>();
                 cell.Initialize(i, GetMesh(local), _bodyMaterial, _font,
-                    innerRadius * labelRatio, innerRadius * 2f);
+                    innerRadius * labelRatio, innerRadius * 2f, sideShade);
                 _cells.Add(cell);
             }
 
@@ -124,6 +154,7 @@ namespace Mine3D.Game
         /// <summary>全セルの見た目を更新する。</summary>
         public void RefreshAll()
         {
+            UpdateHighlight();
             for (int i = 0; i < _cells.Count; i++) Refresh(i);
         }
 
@@ -140,7 +171,32 @@ namespace Mine3D.Game
             int previous = _hoverIndex;
             _hoverIndex = index;
             if (previous >= 0) Refresh(previous);
+            UpdateHighlight();
             if (index >= 0) Refresh(index);
+        }
+
+        /// <summary>カーソル位置に合わせて強調する隣接マスを更新する（変化したマスだけ描き直す）。</summary>
+        private void UpdateHighlight()
+        {
+            var next = new HashSet<int>();
+            if (_highlightNeighbors && _board != null && !_board.IsGameOver && _hoverIndex >= 0 && _hoverIndex < _board.CellCount)
+            {
+                foreach (int n in _board.Topology.GetNeighbors(_hoverIndex)) next.Add(n);
+            }
+
+            var changed = new List<int>();
+            foreach (int i in _highlighted)
+            {
+                if (!next.Contains(i)) changed.Add(i);
+            }
+            foreach (int i in next)
+            {
+                if (!_highlighted.Contains(i)) changed.Add(i);
+            }
+
+            _highlighted.Clear();
+            _highlighted.UnionWith(next);
+            foreach (int i in changed) Refresh(i);
         }
 
         /// <summary>レイが当たったセルのインデックスを返す。</summary>
@@ -148,7 +204,7 @@ namespace Mine3D.Game
         {
             index = -1;
             if (!Physics.Raycast(ray, out var hit, 1000f)) return false;
-            var cell = hit.collider.GetComponent<CellView>();
+            var cell = hit.collider.GetComponentInParent<CellView>();
             if (cell == null || cell.transform.parent != transform) return false;
             index = cell.Index;
             return true;
@@ -159,6 +215,7 @@ namespace Mine3D.Game
             if (_board == null || index < 0 || index >= _cells.Count) return;
 
             bool hover = index == _hoverIndex && !_board.IsGameOver;
+            bool neighbor = !hover && _highlighted.Contains(index);
             var state = _board.GetState(index);
             bool isMine = _board.IsMine(index);
             var cell = _cells[index];
@@ -191,16 +248,18 @@ namespace Mine3D.Game
             switch (state)
             {
                 case CellState.Hidden:
-                    cell.Apply(hover ? hiddenHoverColor : hiddenColor, HiddenHeight, string.Empty, Color.clear);
+                    var hiddenTint = hover ? hiddenHoverColor : neighbor ? hiddenNeighborColor : hiddenColor;
+                    cell.Apply(hiddenTint, HiddenHeight, string.Empty, Color.clear);
                     break;
                 case CellState.Flagged:
-                    cell.Apply(flaggedColor, HiddenHeight, FlagText, Color.black);
+                    cell.Apply(neighbor ? flaggedNeighborColor : flaggedColor, HiddenHeight, FlagText, Color.black);
                     break;
                 case CellState.Revealed:
                     int count = _board.GetAdjacentMineCount(index);
                     string text = count > 0 ? count.ToString() : string.Empty;
                     var textColor = count < NumberColors.Length ? NumberColors[count] : Color.black;
-                    cell.Apply(hover ? revealedHoverColor : revealedColor, RevealedHeight, text, textColor);
+                    var revealedTint = hover ? revealedHoverColor : neighbor ? revealedNeighborColor : revealedColor;
+                    cell.Apply(revealedTint, RevealedHeight, text, textColor);
                     break;
             }
         }

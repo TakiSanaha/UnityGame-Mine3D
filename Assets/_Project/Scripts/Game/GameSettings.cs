@@ -39,6 +39,9 @@ namespace Mine3D.Game
         public const int MaxColumns = 60;
         public const int MinRows = 2;
         public const int MaxRows = 40;
+        public const float MinThickness = 0.05f;
+        public const float MaxThickness = 2f;
+        public const float MaxViewTilt = 70f;
 
         private const string PrefsKey = "Mine3D.GameSettings";
 
@@ -51,6 +54,34 @@ namespace Mine3D.Game
         public int customColumns = 12;
         public int customRows = 10;
         public int customMines = 20;
+
+        // ---- 見た目（ゲームを作り直さずに反映できる） ----
+
+        /// <summary>未開封のマスの厚み（セルの大きさに対する比率）。</summary>
+        public float thickness = 0.5f;
+
+        /// <summary>カメラの傾き（度）。0 で真上から見下ろす。</summary>
+        public float viewTilt = 35f;
+
+        /// <summary>カーソルを合わせたマスの隣接マスを強調するか。</summary>
+        public bool highlightNeighbors = true;
+
+        /// <summary>
+        /// 盤面のルール（形・隣接・大きさ・地雷数）が同じか。違う場合は新しいゲームが必要になる。
+        /// </summary>
+        public bool HasSameRules(GameSettings other)
+        {
+            if (other == null) return false;
+            var a = Resolve();
+            var b = other.Resolve();
+            return shape == other.shape
+                && GetEffectiveNeighborMode() == other.GetEffectiveNeighborMode()
+                && a.Columns == b.Columns && a.Rows == b.Rows && a.Mines == b.Mines;
+        }
+
+        // 六角形はどちらの隣接定義でも同じなので、比較のときは区別しない
+        private NeighborMode GetEffectiveNeighborMode() =>
+            shape == TileShape.Hexagon ? NeighborMode.EdgeOnly : neighborMode;
 
         /// <summary>現在の設定から盤面の大きさと地雷数を決める。</summary>
         public BoardSize Resolve()
@@ -72,6 +103,8 @@ namespace Mine3D.Game
             }
 
             mines = Mathf.Clamp(mines, 1, columns * rows - 1);
+            thickness = Mathf.Clamp(thickness, MinThickness, MaxThickness);
+            viewTilt = Mathf.Clamp(viewTilt, 0f, MaxViewTilt);
             return new BoardSize(columns, rows, mines);
         }
 
